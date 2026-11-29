@@ -6,16 +6,13 @@ pretty-prints the JSON result:
 
 - `analyze_design` (default) — ANALYZE phase only: repaired brief, decision
   parts, per-part selections. Fast; no design generated — follow with
-  `generate_design` (as `design_phase_client.py` does) to get the applications
-  before implementing.
+  `generate_design` to get the applications before implementing.
 - `select_design_patterns` (`--tool design`) — full design artifact: analyze
   → generate → evaluate → refine. Long-running (minutes).
 
 A second script, `design_pattern_client_async.py`, uses the background job
 trio (`submit_design_job` + `get_design_status` + `cancel_design`) so the
-client can stay responsive; `design_phase_client.py` drives the three phase
-tools (`analyze_design` → `generate_design` → `evaluate_design`) in sequence
-so each intermediate result is inspectable.
+client can stay responsive.
 
 ## Quick Start
 
