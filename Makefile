@@ -21,7 +21,7 @@ docker-build-bootstrap docker-build-tei docker-build-tei-embed-gpu docker-build-
 	docker-build-style-head \
 	decisions-smoke \
 	style-head-calibrate \
-	docker-publish docker-publish-tei docker-publish-style-head docker-publish-all \
+	docker-publish docker-publish-style-head docker-publish-all \
 docker-up-gpu docker-up-cpu docker-down docker-logs docker-logs-follow docker-rm clean \
 	embed-cache embed-cache-cpu
 
@@ -451,13 +451,6 @@ docker-publish: docker-build ## Push the MCP server image to Docker Hub + GHCR +
 	mcp-publisher login github
 	mcp-publisher publish
 
-docker-publish-tei: docker-build-tei ## Push both TEI images to Docker Hub + GHCR
-	docker login -u olkowa
-	docker login ghcr.io -u olk
-	$(call publish-image,$(TEI_EMBED_IMAGE),$(TEI_EMBED_HUB_REPO),$(TEI_EMBED_GHCR_REPO))
-	$(call publish-image,$(TEI_RERANK_IMAGE),$(TEI_RERANK_HUB_REPO),$(TEI_RERANK_GHCR_REPO))
-	docker logout ghcr.io
-
 # TEI shape: build first (the training RUN inside the build is the accuracy gate, so a
 # built image is always a gated head), then tag + push both registries.
 docker-publish-style-head: docker-build-style-head ## Push the style head image to Docker Hub + GHCR
@@ -466,7 +459,7 @@ docker-publish-style-head: docker-build-style-head ## Push the style head image 
 	$(call publish-image,$(STYLE_HEAD_IMAGE),$(STYLE_HEAD_HUB_REPO),$(STYLE_HEAD_GHCR_REPO))
 	docker logout ghcr.io
 
-docker-publish-all: docker-publish docker-publish-tei docker-publish-style-head ## Build and push every image: server, TEI pair, style head
+docker-publish-all: docker-publish docker-publish-style-head ## Build and push every image: server, TEI pair, style head
 
 # File target, not phony: the cache is expensive (one TEI round-trip per
 # embedder batch, ~5 min for the 486-record catalog through the GPU sidecar,
