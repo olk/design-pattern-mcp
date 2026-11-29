@@ -140,7 +140,7 @@ CMD ["--transport", "streamable-http"]
 
 LABEL org.opencontainers.image.title="design-pattern-mcp" \
   org.opencontainers.image.description="MCP server selecting design patterns for a described system" \
-  org.opencontainers.image.version="1.0.1" \
+  org.opencontainers.image.version="1.2.0" \
   org.opencontainers.image.authors="Oliver Kowalke" \
   org.opencontainers.image.source="https://github.com/olk/design-pattern-mcp" \
   org.opencontainers.image.licenses="MIT" \
