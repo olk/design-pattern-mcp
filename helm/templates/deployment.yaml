@@ -1,0 +1,102 @@
+{{- include "design-pattern-mcp.validate" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "design-pattern-mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "design-pattern-mcp.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "design-pattern-mcp.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Replace only after the new pod is Ready; the TCP readiness probe (port bound after
+      # startup warmup) gates the rollout.
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "design-pattern-mcp.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # Rolls the pod when the ConfigMap (env values) changes; envFrom values load only at
+        # container start.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: design-pattern-mcp
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+              protocol: TCP
+          # CONFIG_PATH (image ENV) points at the baked /app/config/config.json; every setting in
+          # config.json is a {env:VAR:-default} placeholder resolved from these env values.
+          envFrom:
+            - configMapRef:
+                name: {{ include "design-pattern-mcp.configMapName" . }}
+          env:
+            # OpenCode Go API key, read from the pre-existing Secret and exposed as
+            # GENERATOR_API_KEY (config.json placeholder {env:GENERATOR_API_KEY:-}).
+            - name: GENERATOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "design-pattern-mcp.apiKeySecretName" . }}
+                  key: {{ .Values.opencodeApiKey.key | quote }}
+          {{- if .Values.persistence.enabled }}
+          volumeMounts:
+            # Dense retrieval index snapshot (DENSE_CACHE_PATH). Without this mount the image's
+            # baked snapshot is used directly; with it, a fresh PVC starts empty and triggers
+            # one re-embed from pattern-tei-embed.
+            - name: dense-cache
+              mountPath: {{ .Values.app.denseCachePath | quote }}
+          {{- end }}
+          # The server binds port 8050 only after startup warmup (catalogue + retrieval index);
+          # a TCP connect therefore means fully ready.
+          startupProbe:
+            {{- toYaml .Values.startupProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.readinessProbe | nindent 12 }}
+          livenessProbe:
+            {{- toYaml .Values.livenessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- if .Values.persistence.enabled }}
+      volumes:
+        - name: dense-cache
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "design-pattern-mcp.denseCacheClaimName" .) | quote }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

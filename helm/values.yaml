@@ -1,0 +1,228 @@
+# Default values for the design-pattern-mcp Helm chart.
+#
+# Sources:
+#   design-pattern-mcp/Makefile (DOCKER_HUB_REPO, DOCKER_TAG from pyproject.toml)
+#   design-pattern-mcp/server.json (docker.io/olkowa/design-pattern-mcp:1.2.0)
+#   design-pattern-mcp/systemd/docker-compose.yml, config/config.json, Dockerfile
+#   helm-pattern-tei-infra/values.yaml (embed/rerank Service names, port 8080, namespace ai)
+#   helm-architecture-pattern/values.yaml + templates/configmap.yaml (LLM config keys)
+
+nameOverride: ""
+# Fixed object name independent of the Helm release name so the in-cluster Service DNS is
+# stable: design-pattern-mcp.ai.svc.cluster.local (port 8050).
+fullnameOverride: design-pattern-mcp
+
+# The chart must be installed into namespace ai (`helm ... --namespace ai`). Deployment,
+# ConfigMap, Service and PVC templates fail the render when .Release.Namespace differs.
+namespace: ai
+
+# Optional imagePullSecrets for private registry mirrors; the Docker Hub repository is
+# public and needs no pull secret.
+imagePullSecrets: []
+
+# --- Docker Hub image ------------------------------------------------------------------------
+# Repository olkowa/design-pattern-mcp (design-pattern-mcp/Makefile DOCKER_HUB_REPO;
+# INSTALL.md image table; server.json identifier).
+image:
+  repository: docker.io/olkowa/design-pattern-mcp
+  # Pinned published release tag (pyproject.toml version 1.2.0; Dockerfile
+  # org.opencontainers.image.version; server.json version). The repository also publishes
+  # :latest, but the chart pins the release tag.
+  tag: "1.2.0"
+  pullPolicy: IfNotPresent
+
+# MCP streamable-http sessions and the SQLite job store are pod-local; keep 1 replica.
+# If raised, the Service's ClientIP session affinity pins each client IP to one pod.
+replicaCount: 1
+
+# Container listening port; the systemd compose stack sets PORT=8050, config.json defaults
+# to 8050, and the Dockerfile HEALTHCHECK probes 127.0.0.1:8050. The server binds only after
+# startup warmup.
+containerPort: 8050
+
+# --- In-cluster Service exposure --------------------------------------------------------------
+service:
+  # ClusterIP only: other pods in the cluster reach the server; no Ingress, NodePort or
+  # LoadBalancer exposure. The template guards reject any other type.
+  type: ClusterIP
+  port: 8050
+  # MCP streamable-http sessions are kept in pod memory; ClientIP keeps a client on the same
+  # pod if replicaCount > 1. Use None to disable session affinity.
+  sessionAffinity: ClientIP
+  sessionAffinityTimeoutSeconds: 10800
+
+# --- Application runtime configuration (rendered into the ConfigMap as env vars) --------------
+# config/config.json in the image uses {env:VAR:-default} placeholders; every name below
+# matches a placeholder in that file (design-pattern-mcp/systemd/docker-compose.yml warns
+# that names without a placeholder are silently ignored).
+app:
+  configPath: /app/config/config.json
+  transport: streamable-http
+  host: 0.0.0.0
+  # Baked pattern catalogue and docs inside the image (Dockerfile COPY pattern/ docs/).
+  patternDirectory: /app/pattern
+  # Dense retrieval index snapshot: baked into the image at this path. Not mounted by default
+  # so the baked snapshot (manifest.json + vectors.npy) is used; runtime writes are ephemeral.
+  # Must be an absolute path (it is also the optional volume mountPath).
+  denseCachePath: /app/data/dense-cache
+  denseCacheMode: auto
+  denseCacheWrite: "true"
+  # Declared sidecar-model identity for the cache fingerprint (empty = probe decides).
+  embeddingModelRepo: ""
+  embedOnnxVariant: ""
+  # Pod-local SQLite job store (config.json default ~/.config/design-pattern-mcp/jobs.db,
+  # expanded under the image's mcpuser home /home/mcpuser).
+  jobsDbPath: /home/mcpuser/.config/design-pattern-mcp/jobs.db
+  loggingLevel: INFO
+  loggingFormat: json
+  litellmLogLevel: WARNING
+
+# --- Embedding service: helm-pattern-tei-infra (namespace ai, port 8080) ----------------------
+embedder:
+  provider: tei
+  # Service pattern-tei-embed (helm-pattern-tei-infra values embed.name), port 8080
+  # (embed.service.port). The /v1 suffix selects TEI's OpenAI-compatible route
+  # (design-pattern-mcp/systemd/docker-compose.yml EMBEDDER_BASE_URL).
+  baseUrl: http://pattern-tei-embed:8080/v1
+  # Client batch: 8 for the GPU lane (systemd compose default). Set to "4" for the CPU lane
+  # (helm-pattern-tei-infra README: CPU-lane consumers must cap the embedder client batch at 4).
+  batchSize: "8"
+  # TEI accepts any non-empty placeholder; not a credential.
+  apiKey: not-needed
+
+# --- Reranking service: helm-pattern-tei-infra (namespace ai, port 8080) ----------------------
+reranker:
+  provider: tei
+  # Service pattern-tei-rerank (helm-pattern-tei-infra values rerank.name), port 8080
+  # (rerank.service.port); systemd compose RERANKER_BASE_URL.
+  baseUrl: http://pattern-tei-rerank:8080
+  # Per-batch HTTP timeout; must exceed one full max_batch_size request (config/config.json
+  # default 300.0).
+  timeout: "300.0"
+  # Max texts per TEI rerank request; config default 48.
+  maxBatchSize: "48"
+  # Max candidates kept after cross-encoder reranking (RERANK_TOP_N, config default 10).
+  rerankTopN: "10"
+
+# --- Generator LLM: Deepseek -4.1-flash via the OpenCode Go gateway ---------------------------
+# Keys mirror helm-architecture-pattern values.yaml llm.* and are rendered as GENERATOR_*
+# env vars consumed by design-pattern-mcp config/config.json placeholders.
+llm:
+  provider: openai # GENERATOR_PROVIDER (LiteLLM provider prefix)
+  model: openai/deepseek-v4.1-flash # GENERATOR_MODEL (Deepseek -4.1-flash)
+  baseUrl: https://opencode.ai/inference/go/v1 # GENERATOR_BASE_URL (OpenCode Go gateway)
+  # Sent as the x-opencode-session header; the OpenCode Go gateway requires it
+  # (design-pattern-mcp systemd default).
+  sessionId: design-pattern-mcp # GENERATOR_SESSION_ID
+  temperature: "0.1" # GENERATOR_TEMPERATURE
+  topP: "1.0" # GENERATOR_TOP_P
+  topK: "20" # GENERATOR_TOP_K
+  timeoutSeconds: "120.0" # GENERATOR_TIMEOUT_SECONDS (config/config.json default)
+  generationBatchSize: "5" # GENERATOR_GENERATION_BATCH_SIZE
+  generationMaxConcurrency: "2" # GENERATION_MAX_CONCURRENCY
+  circuitBreakerFailureThreshold: "3" # GENERATOR_CIRCUIT_BREAKER_FAILURE_THRESHOLD
+  circuitBreakerCooldownSeconds: "60.0" # GENERATOR_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+
+# --- OpenCode Go API key ----------------------------------------------------------------------
+# Pre-existing Secret in namespace ai, created out-of-band (see README). The chart never creates
+# the Secret and never receives the key value, so Helm release data does not store it.
+opencodeApiKey:
+  name: design-pattern-mcp-opencode-api-key
+  key: OPENCODE_API_KEY
+
+# --- Embedded reasoning MCPs (off, matching the systemd production stack) ---------------------
+reasoning:
+  enabled: "false"
+  spawnTimeoutSeconds: "10"
+  stepTimeoutSeconds: "20"
+  maxTotalSteps: "8"
+  quietStderr: "true"
+  failFast: "true"
+
+# --- Progress heartbeat and tool deadline -----------------------------------------------------
+tasks:
+  heartbeatEnabled: "true"
+  heartbeatIntervalSeconds: "30"
+  deadlineSeconds: "1800.0"
+
+# --- Ch2 style seam ---------------------------------------------------------------------------
+# The systemd stack runs a CPU style-head sidecar (design-pattern-style-head:8800) and ships the
+# seam on. That sidecar is not part of this chart, and the app degrades to the LLM style when the
+# endpoint is absent, so the seam is disabled by default. Set enabled: "true" and point baseUrl
+# at a style-head Service in the cluster to use it.
+decisions:
+  style:
+    enabled: "false"
+    provider: linear
+    baseUrl: http://design-pattern-style-head:8800/v1
+    model: style-linear
+    confidenceFloor: "0.6"
+    timeoutSeconds: "10"
+
+# --- Optional dense-cache persistence ---------------------------------------------------------
+# Default false: use the image-baked /app/data/dense-cache snapshot directly; writes are lost
+# when the container/pod is replaced but the baked snapshot remains. Enabling mounts a PVC at
+# app.denseCachePath. A fresh PVC is empty and hides the baked snapshot, so the first start
+# re-embeds the catalogue from pattern-tei-embed once and then persists the cache.
+persistence:
+  enabled: false
+  # Use a pre-existing PVC in namespace ai instead of creating one.
+  existingClaim: ""
+  size: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClass: ""
+
+# --- Pod resources and security -----------------------------------------------------------------
+# Sizing placeholders (not measured for this chart); tune to the observed pod RSS/CPU.
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+# The image runs as user mcpuser with uid/gid 1000 (Dockerfile useradd); numeric IDs are needed
+# for runAsNonRoot to pass. fsGroup 1000 makes an optional dense-cache PVC writable.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+
+# The server binds port 8050 only after startup warmup (catalogue + retrieval index), so a TCP
+# connect means ready. Startup budget is 180 x 10 s = 1800 s, matching the Dockerfile
+# HEALTHCHECK start-period and systemd compose start_period. Startup can be ~19 min on CPU when
+# the dense cache must be rebuilt; with the baked cache it is a single probe embedding.
+startupProbe:
+  tcpSocket:
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 180
+readinessProbe:
+  tcpSocket:
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+livenessProbe:
+  tcpSocket:
+    port: http
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
