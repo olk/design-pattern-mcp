@@ -1,6 +1,6 @@
 """Corpus and query text construction for the two retrieval legs (§2.2, §6 step 1).
 
-One node per ``JoinedPattern`` — the catalog record is the retrieval unit (§2.2 corpus unit).
+One node per selectable ``JoinedPattern`` — the catalog record is the retrieval unit (§2.2 corpus unit).
 The dense leg embeds each record's ``document_text`` (name + aliases + intent + problem +
 context + use_cases; ``avoid_when`` EXCLUDED — it is a veto signal only, §2.2/§6); the BM25
 leg indexes each record's ``bm25_text`` (name + aliases + problem). Query text is built per
@@ -41,7 +41,7 @@ def bm25_query(dense: str) -> str:
 
 
 def build_nodes(catalog: PatternLoader) -> list[TextNode]:
-    """One BM25 ``TextNode`` per catalog record, carrying the record metadata (§2.2)."""
+    """One BM25 ``TextNode`` per selectable record, carrying the record metadata (§2.2)."""
     return [
         TextNode(
             id_=name,
@@ -60,4 +60,5 @@ def build_nodes(catalog: PatternLoader) -> list[TextNode]:
             },
         )
         for name, record in catalog.records.items()
+        if name not in catalog.background
     ]

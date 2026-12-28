@@ -15,12 +15,13 @@ import pytest
 
 from src.patterns.loader import (
     CATALOG_DOC_FILE,
+    parse_background_names,
     parse_catalog_order,
     parse_out_of_scope_terms,
     load_catalog,
 )
 from src.errors import ERROR_CATALOG_INVALID, DesignPatternError
-from tests.unit.conftest import DOCS_DIR, LANGUAGES, write_record
+from tests.unit.conftest import DOCS_DIR, LANGUAGES, build_mini_catalog, write_record
 
 
 def _catalog_of(root: Path):
@@ -103,6 +104,61 @@ def test_alias_index_drops_ambiguous_aliases(catalog) -> None:
     assert "policy" not in catalog.alias_map
     assert catalog.resolve("strategy") == "strategy"
     assert catalog.ambiguous_aliases
+
+
+def test_shipped_principles_and_anti_patterns_are_background(catalog) -> None:
+    """Regression: ``dry-principle`` was recommended as a primary pattern (§10.2)."""
+    anti_patterns = {name for name, record in catalog.records.items() if record.intent.startswith("Records what")}
+    assert anti_patterns, "the anti-pattern records open their intent with 'Records what'"
+    named = {"dry-principle", "solid-principles", "bounded-context", "separate-ways", "event-storming"}
+    assert anti_patterns | named <= catalog.background
+    assert catalog.background <= set(catalog.records)
+    assert catalog.background.isdisjoint(catalog.order)
+    assert "healthy-object" not in catalog.background, "a pattern that only lacks a row stays selectable"
+
+
+def test_background_names_come_from_rows_and_name_lists(tmp_path: Path) -> None:
+    """§10.2: rows and the three name lists count; prose, other bullets and other sections do not."""
+    doc = tmp_path / CATALOG_DOC_FILE
+    doc.write_text(
+        "| **Preamble Row** | x |\n\n"
+        "## 1. Model domain\n\n| **Selectable Row** | x |\n- **Principles:** Not Here.\n\n"
+        "## Background, principles and excluded material\n\n"
+        "| Pattern | Use when |\n|---|---|\n| **Context Map** | x |\n| **Customer/Supplier** | x |\n\n"
+        "The seam pattern **Open Host Service** remains a candidate.\n\n"
+        "- **Principles:** DRY · Rule of Three. They guide · decisions.\n"
+        "- **Anti-patterns:** God Object.\n"
+        "- **Modelling techniques:** Event Storming. It helps.\n"
+        "- **Documentation techniques:** diagrams describe a design.\n\n"
+        "## Sources\n\n| **Source Row** | x |\n",
+        encoding="utf-8",
+    )
+    assert parse_background_names(doc) == (
+        "Context Map",
+        "Customer/Supplier",
+        "DRY",
+        "Rule of Three",
+        "God Object",
+        "Event Storming",
+    )
+
+
+def test_background_resolves_names_and_aliases_but_never_a_placed_record(tmp_path: Path) -> None:
+    """§10.2: a Background name marks a record by name or alias; a numbered row wins over it."""
+    catalog = build_mini_catalog(
+        tmp_path,
+        [
+            {"name": "message-broker", "aliases": ("Broker",)},
+            {"name": "dry-principle", "aliases": ("DRY",)},
+            {"name": "god-object"},
+            {"name": "unlisted-pattern"},
+        ],
+        rows=[("Messages", ["Message Broker"])],
+        background=["Broker", "Anemic Domain Model", "DRY", "God Object"],
+    )
+    assert catalog.background == {"dry-principle", "god-object"}
+    assert catalog.get_by_name("dry-principle") is not None
+    assert catalog.resolve("DRY") == "dry-principle"
 
 
 def test_out_of_scope_terms_parsed_from_background() -> None:

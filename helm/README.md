@@ -2,8 +2,8 @@
 
 Deploys the **design-pattern-mcp** MCP server (streamable HTTP transport) into namespace `ai`.
 
-- Image: Docker Hub `docker.io/olkowa/design-pattern-mcp:1.2.0` (public, no pull secret).
-  `[Observed: design-pattern-mcp/Makefile DOCKER_HUB_REPO; pyproject.toml version 1.2.0; server.json identifier; README.md Publishing table]`
+- Image: Docker Hub `docker.io/olkowa/design-pattern-mcp:1.2.1` (public, no pull secret).
+  `[Observed: design-pattern-mcp/Makefile DOCKER_HUB_REPO; pyproject.toml version 1.2.1; server.json identifier; README.md Publishing table]`
 - Shared TEI services from `helm-pattern-tei-infra` in namespace `ai`: `pattern-tei-embed:8080` and `pattern-tei-rerank:8080`.
   `[Observed: helm-pattern-tei-infra/values.yaml embed.name/embed.service.port, rerank.name/rerank.service.port; design-pattern-mcp/systemd/docker-compose.yml EMBEDDER_BASE_URL, RERANKER_BASE_URL]`
 - Generator LLM: **Deepseek -4.1-flash** through the OpenCode Go OpenAI-compatible gateway (`https://opencode.ai/inference/go/v1`).
@@ -31,7 +31,7 @@ The chart root is this repository (`~/Projekte/kubernetes/helm-desing-pattern`);
 
 - `helm-pattern-tei-infra` installed in namespace `ai` with both Deployments Ready (its GPU cold start can take up to ~270 s for the embedder and ~210 s for the reranker). `[Observed: helm-pattern-tei-infra/README.md]` The MCP server performs an embedding probe during startup warmup and fails startup if `pattern-tei-embed` is unreachable; it calls `pattern-tei-rerank` on retrieval. `[Observed: design-pattern-mcp/systemd/docker-compose.yml comments; server.json EMBEDDER_BASE_URL/RERANKER_BASE_URL required]`
 - An OpenCode Go API key in the shell variable `OPENCODE_API_KEY` (never commit it or pass it to Helm).
-- Network access to Docker Hub to pull `docker.io/olkowa/design-pattern-mcp:1.2.0`.
+- Network access to Docker Hub to pull `docker.io/olkowa/design-pattern-mcp:1.2.1`.
 
 The chart must be installed into namespace `ai`; template guards reject any other namespace, any `service.type` other than `ClusterIP`, an invalid `service.sessionAffinity`, an empty `llm.baseUrl` / `llm.model`, a non-absolute `app.denseCachePath`, and a `decisions.style.baseUrl` without the `/v1` root.
 
@@ -116,7 +116,7 @@ All defaults are in [`values.yaml`](./values.yaml). The image bakes `config/conf
 | `namespace` | `ai` | Required install namespace; the render fails for any other namespace. `[Observed: helm-pattern-tei-infra/values.yaml namespace; helm-architecture-pattern/values.yaml namespace]` |
 | `fullnameOverride` | `design-pattern-mcp` | Fixed Deployment/Service/ConfigMap base name and in-cluster DNS. |
 | `image.repository` | `docker.io/olkowa/design-pattern-mcp` | Docker Hub repository. `[Observed: Makefile DOCKER_HUB_REPO; server.json identifier]` |
-| `image.tag` | `1.2.0` | Published Docker Hub release tag (upstream also publishes `latest`). `[Observed: pyproject.toml version; server.json; README Publishing table]` |
+| `image.tag` | `1.2.1` | Published Docker Hub release tag (upstream also publishes `latest`). `[Observed: pyproject.toml version; server.json; README Publishing table]` |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy. |
 | `replicaCount` | `1` | Pods. Keep `1`: MCP sessions and the SQLite job store are pod-local. `[Observed: design-pattern-mcp config jobs.db_path; systemd/docker-compose.yml]` |
 | `containerPort` | `8050` | Container port (`PORT`); matches image serving port and Dockerfile HEALTHCHECK. `[Observed: systemd/docker-compose.yml PORT; config.json port default; Dockerfile HEALTHCHECK]` |
@@ -142,26 +142,26 @@ The chart defaults configure the generator for OpenCode Go's **Deepseek -4.1-fla
 - `llm.provider: openai` — LiteLLM OpenAI-compatible provider prefix (`GENERATOR_PROVIDER`). `[Observed: helm-architecture-pattern/values.yaml:98; templates/configmap.yaml:39]`
 - `llm.model: openai/deepseek-v4.1-flash` — model string (`GENERATOR_MODEL`). `[Observed: helm-architecture-pattern/values.yaml:99; templates/configmap.yaml:40]`
 - `llm.baseUrl: https://opencode.ai/inference/go/v1` — OpenCode Go gateway (`GENERATOR_BASE_URL`). `[Observed: helm-architecture-pattern/values.yaml:100; templates/configmap.yaml:41]`
-- `llm.sessionId: design-pattern-mcp` — sent as `x-opencode-session` (`GENERATOR_SESSION_ID`); required by the gateway. `[Observed: design-pattern-mcp systemd/docker-compose.yml:43; README.md:612; helm-architecture-pattern/templates/configmap.yaml:42]`
+- `llm.sessionId: design-pattern-mcp` — sent as `x-opencode-session` (`GENERATOR_SESSION_ID`); required by the gateway. `[Observed: design-pattern-mcp systemd/docker-compose.yml:44; README.md:672; helm-architecture-pattern/templates/configmap.yaml:42]`
 - `llm.temperature`, `llm.topP`, `llm.topK` — sampling settings (`GENERATOR_TEMPERATURE`, `GENERATOR_TOP_P`, `GENERATOR_TOP_K`). `[Observed: helm-architecture-pattern/values.yaml:104-107; templates/configmap.yaml:43-45]`
-- `llm.timeoutSeconds`, `llm.generationBatchSize`, `llm.generationMaxConcurrency`, circuit-breaker values — generator reliability knobs from design-pattern-mcp's `config/config.json` and systemd compose (`GENERATOR_TIMEOUT_SECONDS`, `GENERATOR_GENERATION_BATCH_SIZE`, `GENERATION_MAX_CONCURRENCY`, `GENERATOR_CIRCUIT_BREAKER_FAILURE_THRESHOLD`, `GENERATOR_CIRCUIT_BREAKER_COOLDOWN_SECONDS`). `[Observed: design-pattern-mcp/config/config.json:17-21; systemd/docker-compose.yml:50-52]`
-- `GENERATOR_STREAM` from `helm-architecture-pattern/templates/configmap.yaml` is intentionally not rendered: design-pattern-mcp's `config/config.json` has no `{env:GENERATOR_STREAM}` placeholder, and systemd compose warns that such names are silently ignored. `[Observed: design-pattern-mcp/config/config.json env placeholders; systemd/docker-compose.yml:15-19; helm-architecture-pattern/templates/configmap.yaml:46]`
+- `llm.timeoutSeconds`, `llm.generationBatchSize`, `llm.generationMaxConcurrency`, circuit-breaker values — generator reliability knobs from design-pattern-mcp's `config/config.json` and systemd compose (`GENERATOR_TIMEOUT_SECONDS`, `GENERATOR_GENERATION_BATCH_SIZE`, `GENERATION_MAX_CONCURRENCY`, `GENERATOR_CIRCUIT_BREAKER_FAILURE_THRESHOLD`, `GENERATOR_CIRCUIT_BREAKER_COOLDOWN_SECONDS`). `[Observed: design-pattern-mcp/config/config.json:17-21; systemd/docker-compose.yml:51-53]`
+- `GENERATOR_STREAM` from `helm-architecture-pattern/templates/configmap.yaml` is intentionally not rendered: design-pattern-mcp's `config/config.json` has no `{env:GENERATOR_STREAM}` placeholder, and systemd compose warns that such names are silently ignored. `[Observed: design-pattern-mcp/config/config.json env placeholders; systemd/docker-compose.yml:16-20; helm-architecture-pattern/templates/configmap.yaml:46]`
 
-`GENERATOR_API_KEY` comes from the pre-existing Secret and is required for Deepseek -4.1-flash/OpenCode Go; without it the server still starts and retrieval works, but each LLM call fails and the pipeline takes its degraded paths. `[Observed: design-pattern-mcp/systemd/docker-compose.yml:32-36; server.json GENERATOR_API_KEY isRequired+isSecret]`
+`GENERATOR_API_KEY` comes from the pre-existing Secret and is required for Deepseek -4.1-flash/OpenCode Go; without it the server still starts and retrieval works, but each LLM call fails and the pipeline takes its degraded paths. `[Observed: design-pattern-mcp/systemd/docker-compose.yml:33-37; server.json GENERATOR_API_KEY isRequired+isSecret]`
 
 ### TEI settings
 
-- `embedder.baseUrl: http://pattern-tei-embed:8080/v1` — Service `pattern-tei-embed` (port `8080`) of `helm-pattern-tei-infra`; the `/v1` suffix selects TEI's OpenAI-compatible embeddings route. `[Observed: helm-pattern-tei-infra/values.yaml embed.name/embed.service.port; design-pattern-mcp/systemd/docker-compose.yml:54-60]`
-- `reranker.baseUrl: http://pattern-tei-rerank:8080` — Service `pattern-tei-rerank` (port `8080`) of `helm-pattern-tei-infra`. `[Observed: helm-pattern-tei-infra/values.yaml rerank.name/rerank.service.port; design-pattern-mcp/systemd/docker-compose.yml:62]`
+- `embedder.baseUrl: http://pattern-tei-embed:8080/v1` — Service `pattern-tei-embed` (port `8080`) of `helm-pattern-tei-infra`; the `/v1` suffix selects TEI's OpenAI-compatible embeddings route. `[Observed: helm-pattern-tei-infra/values.yaml embed.name/embed.service.port; design-pattern-mcp/systemd/docker-compose.yml:55-61]`
+- `reranker.baseUrl: http://pattern-tei-rerank:8080` — Service `pattern-tei-rerank` (port `8080`) of `helm-pattern-tei-infra`. `[Observed: helm-pattern-tei-infra/values.yaml rerank.name/rerank.service.port; design-pattern-mcp/systemd/docker-compose.yml:63]`
 - `reranker.maxBatchSize: "48"` matches the reranker's `MAX_CLIENT_BATCH_SIZE`; `reranker.timeout: "300.0"` and `reranker.rerankTopN: "10"` follow design-pattern-mcp's `config/config.json` defaults (the config comment notes a 30 s bound would time out a full batch). `[Observed: design-pattern-mcp/config/config.json:40,47-48; helm-pattern-tei-infra/values.yaml rerank.env.MAX_CLIENT_BATCH_SIZE]`
-- **CPU lane**: if `helm-pattern-tei-infra` runs `lane: cpu`, set `embedder.batchSize=4` (`--set embedder.batchSize=4` or a values file); the CPU embedder caps client batches at 4. The GPU lane default is `8`. `[Observed: helm-pattern-tei-infra/values.yaml:8-9; design-pattern-mcp/systemd/docker-compose.yml:55-59]`
+- **CPU lane**: if `helm-pattern-tei-infra` runs `lane: cpu`, set `embedder.batchSize=4` (`--set embedder.batchSize=4` or a values file); the CPU embedder caps client batches at 4. The GPU lane default is `8`. `[Observed: helm-pattern-tei-infra/values.yaml:8-9; design-pattern-mcp/systemd/docker-compose.yml:56-60]`
 
 ### Style seam, dense cache and storage
 
-- **Ch2 style seam**: design-pattern-mcp's systemd stack runs a CPU `design-pattern-style-head:8800` sidecar and ships the seam on; that sidecar is not part of this chart and the app degrades to the LLM style when the endpoint is absent, so `decisions.style.enabled` defaults to `"false"`. Point `decisions.style.baseUrl` at a deployed style head and set it to `"true"` to use the seam. `[Observed: design-pattern-mcp/systemd/docker-compose.yml:91-99,140-146; README.md:630-636; systemd/README.md Style head]`
-- **Dense cache**: the image bakes the dense cache snapshot at `/app/data/dense-cache` (`manifest.json` + `vectors.npy`); this chart mounts no volume by default, so the baked snapshot is used and runtime cache writes are ephemeral. Enabling `persistence.enabled` mounts a PVC there (or the existing claim named by `persistence.existingClaim`); a fresh PVC is empty and hides the baked snapshot, so the first start re-embeds the catalogue from `pattern-tei-embed` once and then persists it. `[Observed: design-pattern-mcp/Dockerfile:44-46,92-100; README.md:536-552; config/config.json:61-66; systemd/docker-compose.yml:64-78,113-120]`
+- **Ch2 style seam**: design-pattern-mcp's systemd stack runs a CPU `design-pattern-style-head:8800` sidecar and ships the seam on; that sidecar is not part of this chart and the app degrades to the LLM style when the endpoint is absent, so `decisions.style.enabled` defaults to `"false"`. Point `decisions.style.baseUrl` at a deployed style head and set it to `"true"` to use the seam. `[Observed: design-pattern-mcp/systemd/docker-compose.yml:92-100,141-147; README.md:690-696; systemd/README.md Style head]`
+- **Dense cache**: the image bakes the dense cache snapshot at `/app/data/dense-cache` (`manifest.json` + `vectors.npy`); this chart mounts no volume by default, so the baked snapshot is used and runtime cache writes are ephemeral. Enabling `persistence.enabled` mounts a PVC there (or the existing claim named by `persistence.existingClaim`); a fresh PVC is empty and hides the baked snapshot, so the first start re-embeds the catalogue from `pattern-tei-embed` once and then persists it. `[Observed: design-pattern-mcp/Dockerfile:44-46,92-100; README.md:595-611; config/config.json:61-66; systemd/docker-compose.yml:65-79,114-121]`
 - **Jobs DB**: the async job store is SQLite at `JOBS_DB`, default `/home/mcpuser/.config/design-pattern-mcp/jobs.db`; it is pod-local and not persistent across pod replacement. Keep `replicaCount: 1` unless the job/session model is reconsidered. `[Observed: design-pattern-mcp/config/config.json:95-96; src/config.py:233-238; src/tools/jobs.py:26-38; Dockerfile useradd mcpuser]`
-- The Deployment mounts an optional dense-cache volume only when `persistence.enabled` is true. Probes are TCP connects on port `http` (`8050`): startup allows up to 1800 s (180 × 10 s), matching the Dockerfile `HEALTHCHECK --start-period=1800s` and systemd compose `start_period: 1800s`; readiness 10 s period, liveness 30 s period. `[Observed: design-pattern-mcp/Dockerfile:135-136; systemd/docker-compose.yml:122-138]`
+- The Deployment mounts an optional dense-cache volume only when `persistence.enabled` is true. Probes are TCP connects on port `http` (`8050`): startup allows up to 1800 s (180 × 10 s), matching the Dockerfile `HEALTHCHECK --start-period=1800s` and systemd compose `start_period: 1800s`; readiness 10 s period, liveness 30 s period. `[Observed: design-pattern-mcp/Dockerfile:135-136; systemd/docker-compose.yml:123-139]`
 
 ## Update
 
@@ -189,7 +189,7 @@ kubectl -n ai rollout status deploy/design-pattern-mcp
 ### Change image tag, model or TEI lane
 
 ```bash
-helm upgrade dpm . --namespace ai --reset-then-reuse-values --set image.tag=1.2.0
+helm upgrade dpm . --namespace ai --reset-then-reuse-values --set image.tag=1.2.1
 # CPU TEI lane:
 helm upgrade dpm . --namespace ai --reset-then-reuse-values --set embedder.batchSize=4
 ```
@@ -199,7 +199,7 @@ helm upgrade dpm . --namespace ai --reset-then-reuse-values --set embedder.batch
 - **Pod `CrashLoopBackOff`, startup log shows a connection error** — `pattern-tei-embed` is not reachable. Install `helm-pattern-tei-infra` into namespace `ai` first and wait for its Deployments, then check `kubectl -n ai get svc pattern-tei-embed pattern-tei-rerank`. `[Observed: design-pattern-mcp/systemd/docker-compose.yml startup dependency comments; helm-pattern-tei-infra/README.md]`
 - **Pod `CreateContainerConfigError`** — the API key Secret is missing. Create it (see "API key Secret") or point `opencodeApiKey.name` at an existing Secret.
 - **401/502 on tool calls** — generator API key invalid/expired or gateway mismatch; verify the `opencodeApiKey` Secret and `llm.baseUrl`.
-- **Pod stays `NotReady`** — startup warmup is still running (up to the 1800 s startup probe budget, or ~19 min on CPU if the dense cache must be rebuilt); check `kubectl -n ai logs deploy/design-pattern-mcp`. `[Observed: design-pattern-mcp/README.md:531-534; Dockerfile HEALTHCHECK start-period]`
+- **Pod stays `NotReady`** — startup warmup is still running (up to the 1800 s startup probe budget, or ~19 min on CPU if the dense cache must be rebuilt); check `kubectl -n ai logs deploy/design-pattern-mcp`. `[Observed: design-pattern-mcp/README.md:590-593; Dockerfile HEALTHCHECK start-period]`
 - **Second release clashes** — object names are fixed (`fullnameOverride`); only one release of this chart per namespace.
 - **Session errors (`Session not found`)** — (re)initialize the MCP session; with more than one replica, keep `service.sessionAffinity: ClientIP` so a client stays on its pod.
 - **Style seam logs a degradation warning** — `DECISIONS_STYLE_ENABLED` is true but no style-head Service answers at `decisions.style.baseUrl`; set it to `"false"` or deploy a style head.

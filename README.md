@@ -12,6 +12,8 @@ An MCP (Model Context Protocol) server that provides design-pattern selection ex
 ## Table of Contents
 
 - [⚡ Quickstart](#-quickstart)
+  - [Look up patterns: no Docker, no API key](#look-up-patterns-no-docker-no-api-key)
+  - [Run the full server: recommendations and designs](#run-the-full-server-recommendations-and-designs)
 - [Install via AI Agent](#install-via-ai-agent)
 - [🔌 Connect Your Agent](#-connect-your-agent)
   - [Claude Code](#claude-code)
@@ -22,11 +24,11 @@ An MCP (Model Context Protocol) server that provides design-pattern selection ex
 - [🛠️ Tools at a Glance](#️-tools-at-a-glance)
 - [💬 Prompts](#-prompts)
 - [📖 Pattern Catalog](#-pattern-catalog)
-- [Working Together with architecture-pattern-mcp](#-working-together-with-architecture-pattern-mcp)
+- [Working Together with the Other Pattern Servers](#working-together-with-the-other-pattern-servers)
 - [Install Alternatives](#install-alternatives)
-  - [Docker (manual)](#docker-manual)
+  - [Build the Images Yourself](#build-the-images-yourself)
   - [Which stack to run](#which-stack-to-run)
-  - [Local Development (uv)](#local-development-uv)
+  - [Run from Source (uv)](#run-from-source-uv)
 - [Configuration](#configuration)
   - [Decision models (linear style head, the Ch2 seam)](#decision-models-linear-style-head-the-ch2-seam)
 - [Structured Reasoning](#structured-reasoning)
@@ -42,25 +44,54 @@ An MCP (Model Context Protocol) server that provides design-pattern selection ex
 
 ## ⚡ Quickstart
 
+### Look up patterns: no Docker, no API key
+
+The fastest way to see what the catalog knows. You need git and [uv](https://docs.astral.sh/uv/).
+
 ```bash
-# 1. Clone
-git clone https://git.odvlh.xyz/olli/design-pattern-mcp.git && cd design-pattern-mcp
+git clone https://github.com/olk/design-pattern-mcp.git && cd design-pattern-mcp
+uv sync
+uv run design-pattern-mcp --health     # loads the whole catalog and prints OK
 
-# 2. Add your API key
-export OPENCODE_API_KEY=your_key_here
-
-# 3. Build + start. Server + TEI pair + CPU style head — the benchmarked path.
-#    (A neural decision sidecar was measured 2026-11 and removed: no selection
-#    gain at any scale, +~2 min per call on CPU.)
-make docker-build-base                         # base images
-make docker-up                                 # server + TEI pair + style head
-
-# 4. Demo (analyze-only: fast. For the full design: make client-design)
-make client-analyze
-make client-async     # full design via the background job trio
+# Connect Claude Code (for Codex and OpenCode, see Connect Your Agent)
+claude mcp add --scope user --env REASONING_ENABLED=false --transport stdio design-patterns \
+  -- uv run --directory "$PWD" design-pattern-mcp --offline --transport stdio
 ```
 
-Server starts on **streamable-http** at `http://localhost:8822/mcp` (dev compose maps host `8822` → container `8050`). `make client-analyze` / `make client-design` target `http://localhost:8822/mcp`; override with `CLIENT_URL`.
+Then ask your agent:
+
+> Look up the circuit-breaker pattern in design-patterns. What does it cost me, and when should I avoid it?
+
+`--offline` replaces the search models with plain word matching. That doesn't affect lookups, but recommendations need the full server.
+
+### Run the full server: recommendations and designs
+
+You need Docker with Compose 2.20 or newer on 64-bit x86 Linux, and an API key for an LLM provider. The images come ready-made from Docker Hub, so nothing is built on your machine. The GPU version also needs a GTX 10 series card or newer, the NVIDIA Container Toolkit 1.18 or newer, and Docker 28.3 or newer. `nvidia-ctk cdi list` must show `nvidia.com/gpu=all`.
+
+```bash
+# 1. Get the compose files (skip this if you cloned above)
+git clone https://github.com/olk/design-pattern-mcp.git && cd design-pattern-mcp
+
+# 2. Create the settings file, then put your LLM provider's API key into docker/.env
+cp docker/.env.example docker/.env
+
+# 3. Start the server, its two search models and the style model. Pick one:
+make docker-up-cpu     # any machine, 2.3 GB download
+make docker-up-gpu     # NVIDIA GPU, 6.4 GB download
+
+# 4. Check: prints 200 once the server is ready
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8822/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}'
+
+# 5. Try it without an agent (needs uv)
+make client-analyze    # a recommendation, takes 1 to 2 minutes with a GPU
+make client-async      # a full design as a background job
+```
+
+The server answers at `http://localhost:8822/mcp`. [Connect your agent](#-connect-your-agent) to that address.
+
+Without a GPU, lookups are just as fast, but recommendations take longer. The search needs about half a minute for each decision in your task on 16 CPU cores, and about a minute on 4 cores. We measured that on a server processor from 2016. A task usually has 1 to 5 decisions. The containers use about 6 GB of memory together.
 
 ---
 
@@ -69,8 +100,9 @@ Server starts on **streamable-http** at `http://localhost:8822/mcp` (dev compose
 To have an AI coding agent install the Docker stack from prebuilt images (no local build), point it at **[INSTALL.md](INSTALL.md)** — the non-interactive agent runbook (copy-paste commands, expected outputs, verification probes).
 
 ```text
-Clone this repo, then follow INSTALL.md Path A (compose stack, port 8822).
-My generator API key is: sk-...
+Install design-pattern-mcp by following Path A of
+https://raw.githubusercontent.com/olk/design-pattern-mcp/main/INSTALL.md
+The API key is in the environment variable OPENCODE_API_KEY.
 ```
 
 Pick one path in `INSTALL.md`:
@@ -78,85 +110,85 @@ Pick one path in `INSTALL.md`:
 - **Path A — Compose stack** (`:8822`): evaluating / developing, no sudo needed. Own TEI sidecar copies.
 - **Path B — systemd stack** (`:8812`): persistent host service, starts at boot, needs `sudo`. Uses the shared `pattern-tei-infra` TEI stack.
 
-The agent needs a repo clone, Docker ≥ v2.20 with group membership, ~8 GB free, a `OPENCODE_API_KEY` (or another provider per `INSTALL.md#switching-the-generator-llm`), and linux/amd64 (on arm64 it builds locally via `make docker-build-all`). Dev and systemd stacks run concurrently on their default host ports (8822 vs 8812). After install, continue with [Connect Your Agent](#-connect-your-agent) below.
+The agent needs Docker with Compose ≥ v2.20 and group membership, ~18 GB free (GPU images; about 5 GB for the CPU images), an `OPENCODE_API_KEY` (or another provider per `INSTALL.md#switching-the-generator-llm`), and linux/amd64 (on arm64 it builds locally via `make docker-build-all`). Dev and systemd stacks run concurrently on their default host ports (8822 vs 8812). After install, continue with [Connect Your Agent](#-connect-your-agent) below.
 
 ---
 
 ## 🔌 Connect Your Agent
 
+Connect to the full server over HTTP. The API key stays in the server's settings, so clients don't need it. For a systemd install, use port 8812 instead of 8822.
+
+Without Docker, let the client start the offline server itself. `--directory` must be the full path of your clone, because the server finds its catalog relative to its own folder. It takes about 15 seconds to start.
+
 ### Claude Code
 
 ```bash
-# Install (one-time)
-uv pip install -e .
+# Full server
+claude mcp add --scope user --transport http design-patterns http://localhost:8822/mcp
 
-# Run as stdio subprocess — pass the API key via env
-claude mcp add design-patterns \
-  -e GENERATOR_PROVIDER=opencode-go \
-  -e GENERATOR_MODEL=openai/muse-spark-1.3-contributor \
-  -e GENERATOR_BASE_URL=https://opencode.ai/zen/go/v1 \
-  -e GENERATOR_API_KEY=your_key \
-  -e GENERATOR_SESSION_ID=design-pattern-mcp \
-  -- design-pattern-mcp --transport stdio
+# Or without Docker, lookups only
+claude mcp add --scope user --env REASONING_ENABLED=false --transport stdio design-patterns \
+  -- uv run --directory /path/to/design-pattern-mcp design-pattern-mcp --offline --transport stdio
+
+claude mcp list
 ```
 
-Stdio mode needs the TEI endpoints reachable (default `http://design-pattern-tei-embed:8080` and the reranker URL from `config/config.json`) — either run the compose stack's sidecars or set `EMBEDDER_BASE_URL` / `RERANKER_BASE_URL` to your own. For a no-network smoke run, start with `--offline` (deterministic lexical-only retrieval instead of TEI).
+`--scope user` adds the server for all your projects. Without it, only the folder you're in gets it. Use `--scope project` to share it with your team through `.mcp.json`. If Claude Code reports a startup timeout, start it with `MCP_TIMEOUT=60000 claude`.
 
 ### OpenCode
 
-OpenCode uses HTTP transport. Start the server first, then configure opencode:
-
 ```bash
-# Terminal 1: start the server
-make docker-up
-# or locally:
-uv run design-pattern-mcp --transport streamable-http --port 8050
+# Full server
+opencode mcp add design-patterns --global --url http://localhost:8822/mcp
 
-# Terminal 2: add to ~/.config/opencode/opencode.json
+# Or without Docker, lookups only
+opencode mcp add design-patterns --global --env REASONING_ENABLED=false \
+  -- uv run --directory /path/to/design-pattern-mcp design-pattern-mcp --offline --transport stdio
+
+opencode mcp list
 ```
+
+`--global` adds the server for all your projects, in `~/.config/opencode/opencode.json`. Without it, the entry goes into the `opencode.json` of the folder you're in. It looks like this (OpenCode 1 leaves out the `servers` level):
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "design-patterns": {
-      "type": "remote",
-      "url": "http://localhost:8822/mcp"
+    "servers": {
+      "design-patterns": {
+        "type": "remote",
+        "url": "http://localhost:8822/mcp"
+      }
     }
   }
 }
 ```
 
-> **Note:** the generator API key is read by the server from its config file (`config/config.json`, `{env:...}` placeholders), not from opencode's environment.
-
 ### Codex CLI
 
 ```bash
-# Install (one-time)
-uv pip install -e .
+codex mcp add design-patterns --url http://localhost:8822/mcp
+codex mcp list
 ```
 
-Add to `~/.codex/config.toml`:
+Codex stops a tool call after 60 seconds by default, and a recommendation can take longer. Raise the limit in `~/.codex/config.toml` to the server's own, 30 minutes:
 
 ```toml
 [mcp_servers.design-patterns]
-command = "design-pattern-mcp"
-args = ["--transport", "stdio"]
-
-[mcp_servers.design-patterns.env]
-GENERATOR_PROVIDER = "opencode-go"
-GENERATOR_MODEL = "openai/muse-spark-1.3-contributor"
-GENERATOR_BASE_URL = "https://opencode.ai/zen/go/v1"
-GENERATOR_API_KEY = "your_key"
-GENERATOR_SESSION_ID = "design-pattern-mcp"
+url = "http://localhost:8822/mcp"
+tool_timeout_sec = 1800
 ```
 
-Or via CLI:
+Without Docker, lookups only:
 
-```bash
-codex mcp add design-patterns \
-  -e GENERATOR_API_KEY=your_key \
-  -- design-pattern-mcp --transport stdio
+```toml
+[mcp_servers.design-patterns]
+command = "uv"
+args = ["run", "--directory", "/path/to/design-pattern-mcp", "design-pattern-mcp", "--offline", "--transport", "stdio"]
+startup_timeout_sec = 60
+
+[mcp_servers.design-patterns.env]
+REASONING_ENABLED = "false"
 ```
 
 ---
@@ -281,8 +313,8 @@ asyncio.run(main())
 See `examples/design_pattern_client_async.py` for the complete runnable example. Run it with:
 
 ```bash
-make docker-up          # Terminal 1
-make client-async       # Terminal 2
+make docker-up-cpu      # or docker-up-gpu, see Quickstart
+make client-async
 ```
 
 ---
@@ -336,6 +368,8 @@ get_design_pattern(name="acceptor-connector")                 # full pattern JSO
 
 Valid `category` values (the nine decision groups, catalog sections 1–9): `domain-modeling`, `construction-composition`, `behavior-selection`, `interaction-boundary`, `workflow-messaging`, `persistence-state`, `concurrency-resilience`, `security-verification`, `specialized-components`.
 
+33 of the 486 records are background knowledge: principles such as DRY, anti-patterns such as God Object, and team-level concepts such as Bounded Context. You can look them up like any other record, but the server never recommends them, because they aren't something you can build into a component.
+
 ### Via MCP resources
 
 ```
@@ -352,9 +386,18 @@ Alias resolution is built in: the loader turns **993 raw alias entries → 978 d
 
 ---
 
-## Working Together with architecture-pattern-mcp
+## Working Together with the Other Pattern Servers
 
-This server answers *how each unit is coded* (design patterns); the sibling [architecture-pattern-mcp](https://github.com/olk/architecture-pattern-mcp) answers *which system shape to build* (architecture). An **architecture pattern** structures the whole system — its components, their relationships, and its API/data/event contracts (e.g. `event-driven`, `pipe-and-filter`, `microservices`, chosen from the sibling's 40-pattern catalog). A **design pattern** solves one recurring implementation problem inside a single component — its participants, interactions, and language-bound code (e.g. `observer`, `process-manager`, `circuit-breaker`, chosen from the 486-pattern catalog above with 13 language bindings each).
+Four servers cover four kinds of decisions. Each one runs on its own port, and none of them needs another.
+
+| Server | Question it answers | Patterns | Port (Docker) | Port (systemd) |
+|---|---|---|---|---|
+| **design-pattern-mcp** (this one) | How should the code inside a component be structured? | 486 | 8822 | 8812 |
+| [architecture-pattern-mcp](https://github.com/olk/architecture-pattern-mcp) | How should the system be split up? | 128 | 8820 | 8810 |
+| [agent-pattern-mcp](https://github.com/olk/agent-pattern-mcp) | How should AI agents be arranged and kept safe? | 68 | 8821 | 8811 |
+| [blockchain-pattern-mcp](https://github.com/olk/blockchain-pattern-mcp) | How should an on-chain protocol be built, and how is it attacked? | 109 | 8823 | 8813 |
+
+The most common pair is this server and [architecture-pattern-mcp](https://github.com/olk/architecture-pattern-mcp). An **architecture pattern** structures the whole system — its components, their relationships, and its API/data/event contracts (e.g. `event-driven`, `pipe-and-filter`, `microservices`, chosen from the sibling's 128-pattern catalog). A **design pattern** solves one recurring implementation problem inside a single component — its participants, interactions, and language-bound code (e.g. `observer`, `process-manager`, `circuit-breaker`, chosen from the 486-pattern catalog above with 13 language bindings each).
 
 Recommended order — macro first, micro second:
 
@@ -386,26 +429,32 @@ On the `analyze_design` path, run `generate_design` on the returned payload (or
 `get_design_pattern("circuit-breaker")` for the Python binding and pitfalls) before writing
 the enricher code.
 
-Run both servers side by side (dev host ports `:8060` architecture, `:8822` design-pattern; systemd `:8050` / `:8812`). They are independent — either order works for exploration — but architecture-first keeps component boundaries stable while this server fills in the internals.
+Either order works for exploration, but architecture-first keeps component boundaries stable while this server fills in the internals.
 
 ## Install Alternatives
 
-### Docker (manual)
+### Build the Images Yourself
+
+Useful after code changes, and on machines the published linux/amd64 images don't cover.
 
 ```bash
-# Build every image (dense vector cache generated and baked in):
-make docker-build-all                       # same image set as docker-build-base
-# Run with your API key
-OPENCODE_API_KEY=your_key make docker-up
+# NVIDIA GPU: server (dense vector cache generated and baked in), search models, style head
+make docker-build-all
+
+# No GPU: build the search models first; the server image bakes the cache they produce (~19 min)
+make docker-build-tei-cpu embed-cache-cpu
+make docker-build docker-build-style-head
 ```
+
+Then remove the image lines from `docker/.env` and start with `make docker-up-gpu` or `make docker-up-cpu`. Without those lines, Compose uses the images you built.
 
 ### Which stack to run
 
 | Stack | Build | Start | What runs |
 |---|---|---|---|
-| Any host (default) | `make docker-build-base` | `make docker-up` | server + TEI pair (CUDA `-gpu` default, sm_61 minimum; `-cpu` pair via `docker-up-cpu` — the benchmarked lane) + style head |
-| Style off | same as above | `DECISIONS_STYLE_ENABLED=false make docker-up` | same stack, Ch2 stands down to the LLM sample |
-| Production host | Step 0 in `systemd/README.md` | `systemctl enable --now design-pattern-mcp` | systemd stack: server + style head in-stack, TEI external |
+| Any host (default) | none (published images) or `make docker-build-base` | `make docker-up-gpu` or `make docker-up-cpu` | server + TEI pair (CUDA `-gpu`, sm_61 minimum; `-cpu` is the benchmarked lane) + style head |
+| Style off | same as above | `DECISIONS_STYLE_ENABLED=false make docker-up-gpu` (or `-cpu`) | same stack, Ch2 stands down to the LLM sample |
+| Production host | [INSTALL.md, Path B](INSTALL.md#path-b--systemd-stack-persistent-sudo-required) | `systemctl enable --now design-pattern-mcp` | systemd stack: server + style head in-stack, TEI external |
 
 `make decisions-smoke` asserts the style head's wire contract on 18800.
 
@@ -424,29 +473,39 @@ And `DENSE_CACHE_MODE=off` disables the cache entirely — the compose stacks fo
 host value into the container, and a host run reads it directly. Details:
 [Dense embedding cache](#dense-embedding-cache-restart-durable-retrieval).
 
-### Local Development (uv)
+### Run from Source (uv)
 
-**Prerequisites:** Python 3.12+, [uv](https://github.com/astral-sh/uv)
+**Prerequisites:** Python 3.12+, [uv](https://github.com/astral-sh/uv), and Docker for the search models (not needed with `--offline`).
 
 ```bash
 # Install
 make install
 
+# Start the search models on 127.0.0.1:18081 (embedder) and 127.0.0.1:18082 (reranker).
+# They use the images named in docker/.env (see Quickstart). Pick one:
+make benchmark-sidecars-up-cpu     # no GPU
+make benchmark-sidecars-up         # NVIDIA GPU
+export EMBEDDER_BASE_URL=http://localhost:18081/v1 EMBEDDER_API_KEY=not-needed
+export RERANKER_BASE_URL=http://localhost:18082
+
 # Configure — the shipped wire config with {env:...} placeholders
 export GENERATOR_PROVIDER=opencode-go
-export GENERATOR_MODEL=openai/muse-spark-1.3-contributor
+export GENERATOR_MODEL=openai/deepseek-v4.1-flash
 export GENERATOR_BASE_URL=https://opencode.ai/zen/go/v1
 export GENERATOR_API_KEY=your_key
 export GENERATOR_SESSION_ID=design-pattern-mcp
-# Dense cache (host runs): the image default /app/data/dense-cache does not exist
-# on a workstation, so point it at the gitignored repo snapshot. `make embed-cache`
-# fills it; otherwise the first start embeds once and writes it (later starts warm).
+export DECISIONS_STYLE_ENABLED=false     # the style model runs only in the Docker stack
+# Take the ready-made embeddings of the catalog out of the published image. Without them,
+# the first start computes them itself (~5 min on a GPU, ~19 min on a CPU).
+docker run --rm --entrypoint tar olkowa/design-pattern-mcp:latest -C /app/data -c dense-cache | tar -x -C data
 export DENSE_CACHE_PATH="$PWD/data/dense-cache"
 
 # Run the server
-uv run design-pattern-mcp --transport stdio               # for Claude Code / Codex
-uv run design-pattern-mcp --transport streamable-http --port 8050   # HTTP
-uv run design-pattern-mcp --health                        # offline readiness check (config + catalog + index)
+uv run design-pattern-mcp --health                                  # offline readiness check
+uv run design-pattern-mcp --transport streamable-http --port 8050   # http://localhost:8050/mcp
+
+# Afterwards: stop the search models
+make docker-down
 ```
 
 Or use the installed console script (after `make install`): `design-pattern-mcp`.
@@ -455,7 +514,7 @@ The TEI sidecars are required for full retrieval quality: a dense leg (Qwen3-Emb
 
 > **TEI startup:** both sidecar images (`docker/Dockerfile.tei-embed-gpu`, `docker/Dockerfile.tei-rerank-gpu`, with `-cpu` mates for GPU-less hosts) ship a self-built TEI router (v1.9.4 + unmerged [PR #884](https://github.com/huggingface/text-embeddings-inference/pull/884)) with `WARMUP_TOKENS=0` by default — this skips the synthetic warmup pass (measured ~131 s embed / ~78 s rerank) so containers become ready after weight load only. Override per sidecar via `TEI_WARMUP_TOKENS` / `TEI_RERANK_WARMUP_TOKENS` (positive N warms with N tokens instead; values > `MAX_BATCH_TOKENS` are rejected at startup).
 
-**GPU TEI:** both sidecars are CUDA images (`cuda-1.9` base) with a self-built router built for sm_61 as the minimum — this host's GTX 1080 Ti (compute capability 6.1) sits below the stock image's 75 floor, so the router is compiled from the same TEI tag with the non-flash CUDA feature set and overwrites the stock binary. The embedded PTX JIT-compiles on newer cards, so the same image serves sm >= 61 (Ampere/Ada/Hopper/Blackwell); sm_60 and below are unsupported. First model load on a newer card pays a one-time JIT compile, and sm_61 is the only hardware tested so far. Both serve safetensors weights through candle (no ONNX). `make docker-up` requires an NVIDIA GPU via the container toolkit (CDI reservation in `docker/docker-compose.yml`). GPU-less hosts use the CPU pair instead (`docker/Dockerfile.tei-*-cpu`, candle backend, same safetensors repos, local build only — only `-gpu` is published) via `make docker-build-tei-cpu` + `make docker-up-cpu`; the dense cache is shared between lanes, so switching never re-embeds. Measured lane difference is the full-catalog dense-cache build only: ~5 min via the GPU sidecar vs ~19 min via the CPU sidecar; no e2e retrieval/inference GPU benchmark exists.
+**GPU TEI:** both sidecars are CUDA images (`cuda-1.9` base) with a self-built router built for sm_61 as the minimum — this host's GTX 1080 Ti (compute capability 6.1) sits below the stock image's 75 floor, so the router is compiled from the same TEI tag with the non-flash CUDA feature set and overwrites the stock binary. The embedded PTX JIT-compiles on newer cards, so the same image serves sm >= 61 (Ampere/Ada/Hopper/Blackwell); sm_60 and below are unsupported. First model load on a newer card pays a one-time JIT compile, and sm_61 is the only hardware tested so far. Both serve safetensors weights through candle (no ONNX). `make docker-up` requires an NVIDIA GPU via the container toolkit (CDI reservation in `docker/docker-compose.yml`). GPU-less hosts use the CPU pair instead (`docker/Dockerfile.tei-*-cpu`, same models, published like the `-gpu` pair) via `make docker-up-cpu`, or build it with `make docker-build-tei-cpu`; the dense cache is shared between lanes, so switching never re-embeds. Measured lane difference is the full-catalog dense-cache build only: ~5 min via the GPU sidecar vs ~19 min via the CPU sidecar; no e2e retrieval/inference GPU benchmark exists.
 
 **Already-running embedder/reranker:** when embedding and reranking endpoints already run on other servers, point the MCP server at them via `EMBEDDER_BASE_URL` (OpenAI-compatible route, `http://<host>:8080/v1`) plus `RERANKER_BASE_URL` (`http://<host>:8080`) and skip the sidecars. The embedder forwards `EMBEDDER_MODEL` (default `openai//data/embedding-model`) and `EMBEDDER_API_KEY` through LiteLLM — provider/model syntax is documented in the [LiteLLM embedding docs](https://docs.litellm.ai/docs/embedding/supported_embedding). The reranker is **not** a LiteLLM client — it POSTs `{base_url}/rerank` directly (`src/patterns/safe_tei_rerank.py`), so `RERANKER_MODEL` (default `Alibaba-NLP/gte-reranker-modernbert-base`) is a TEI model name, not a LiteLLM model string. A remote embedder serving a different model invalidates the baked dense cache — regenerate it with `make embed-cache` so vectors match the serving model.
 
@@ -502,12 +561,12 @@ The server reads `config/config.json` relative to the repo (override with `--con
 
 ### Generator LLM (LlamaIndex LiteLLM)
 
-The generator LLM is accessed through the **LlamaIndex LiteLLM integration**. All provider settings follow **LiteLLM's model syntax**: `<provider>/<model>`. The dev stack and benchmark harness default to Muse Spark via the OpenCode Go gateway (OpenAI-compatible chat completions; the `openai/` prefix routes LiteLLM's OpenAI handler at the custom `api_base`):
+The generator LLM is accessed through the **LlamaIndex LiteLLM integration**. All provider settings follow **LiteLLM's model syntax**: `<provider>/<model>`. The dev stack and benchmark harness default to DeepSeek V4.1 Flash via the OpenCode Go gateway (OpenAI-compatible chat completions; the `openai/` prefix routes LiteLLM's OpenAI handler at the custom `api_base`):
 
 | Config / env | Dev-stack default |
 |---|---|
 | `GENERATOR_PROVIDER` | `opencode-go` |
-| `GENERATOR_MODEL` | `openai/muse-spark-1.3-contributor` |
+| `GENERATOR_MODEL` | `openai/deepseek-v4.1-flash` |
 | `GENERATOR_BASE_URL` | `https://opencode.ai/zen/go/v1` |
 | `GENERATOR_API_KEY` | falls back to `OPENCODE_API_KEY` (host env or `.env`) |
 | `GENERATOR_SESSION_ID` | `design-pattern-mcp` (sent as `x-opencode-session`; the gateway rejects calls without it) |
@@ -520,7 +579,7 @@ Provider list and syntax: [LiteLLM Providers documentation](https://docs.litellm
 `write=true` (Pydantic defaults *and* `config/config.json`; both compose stacks set the
 same values explicitly), and the serving path always passes the cache — the container
 stacks need no cache configuration at all, and a host run needs exactly one export
-(`DENSE_CACHE_PATH`, see the Local Development block). It is switched off
+(`DENSE_CACHE_PATH`, see [Run from Source](#run-from-source-uv)). It is switched off
 only deliberately: `DENSE_CACHE_MODE=off` (compose stack or host run), `mode=off` in a
 config file, the
 `--offline`/`--health` paths (deterministic embedder, no cache), and the benchmark
@@ -528,8 +587,8 @@ compose override (cold-start measurement).
 `tests/unit/test_config.py::test_dense_cache_defaults` and
 `::test_shipped_config_validates` pin the defaults.
 
-The dense retrieval leg is one FAISS index over every catalog record (486 records → 486
-`document_text` embeddings at startup). That matrix is snapshotted to disk next to a
+The dense retrieval leg embeds one `document_text` per catalog record (486) at startup
+and indexes the 453 records that can be recommended. The 486 vectors are snapshotted to disk next to a
 manifest and reloaded on the next start, so a restart costs **one probe embedding**
 instead of a full corpus pass (~5 min via the GPU embed sidecar vs ~19 min via the CPU sidecar — full-catalog cache build only).
 
@@ -589,7 +648,8 @@ arm that yields a qualifying confidence floor. A neural decision-model lane (a 4
 make docker-build-style-head            # CPU, ~20 s; the training RUN *is* the accuracy gate
 make docker-up                          # base stack, style head included (GPU pair; -cpu pair via make docker-up-cpu)
 make style-head-calibrate               # floor + repeat/order probes -> models/style-head-calibration.json
-make benchmark-style-ab
+make benchmark-style-ab                 # style on against style off (needs the sidecar and a GPU)
+```
 
 The seam, endpoint, model name and floor all follow from the provider (always `linear`).
 The head itself needs no GPU (CPU, in the base compose file), but `make docker-up` reserves the GPU for the TEI sidecars (`docker-up-cpu` runs the `-cpu` pair instead).
@@ -607,7 +667,7 @@ A config file copied from an earlier release may still carry the removed lane's 
 |---|---|---|
 | `GENERATOR_API_KEY` | *(required)* | Generator API key (dev stack falls back to `OPENCODE_API_KEY`) |
 | `GENERATOR_PROVIDER` | `openai` | LiteLLM provider prefix (`opencode-go`, `minimax`, `openai`, `anthropic`, `openrouter`, …) |
-| `GENERATOR_MODEL` | `gpt-4o-mini` | Model name; `openai/muse-spark-1.3-contributor` is the dev-stack default (all committed benchmark arms were measured on MiniMax-M2.7) |
+| `GENERATOR_MODEL` | `gpt-4o-mini` | Model name. Always set it: [OpenAI shuts `gpt-4o-mini` down on 14 January 2027](https://developers.openai.com/api/docs/deprecations). The Docker stacks set `openai/deepseek-v4.1-flash` (all committed benchmark arms were measured on MiniMax-M2.7) |
 | `GENERATOR_BASE_URL` | `https://api.openai.com/v1` | API base URL (LiteLLM `api_base`) |
 | `GENERATOR_SESSION_ID` | *(empty)* | Session id sent as `x-opencode-session` (required by the OpenCode Go gateway) |
 | `GENERATOR_TEMPERATURE` | `0.1` | Sampling temperature |
@@ -721,9 +781,9 @@ cancel_design(job_id)                           → best-effort, next stage boun
 `examples/design_pattern_client.py` is a direct Python HTTP client with **no client-side idle timeout** — one blocking request, full response regardless of duration:
 
 ```bash
-make docker-up          # Terminal 1
-make client-analyze     # Terminal 2: analyze_design only
-make client-design      # Terminal 2: select_design_patterns, the long synchronous call
+make docker-up-cpu      # or docker-up-gpu
+make client-analyze     # analyze_design only
+make client-design      # select_design_patterns, the long synchronous call
 ```
 
 Both targets drive the same direct client (`--tool analyze|design`). `make client-design` demonstrates that the server **correctly completes** long requests — the timeout issue is purely a client-side problem. Host applications that wrap MCP (Claude Desktop, Cursor, …) impose their own timeouts; use the async job trio there.
@@ -783,6 +843,10 @@ Every `.fizz` assertion must kill at least one spec-garden mutant or carry a `# 
 2. Verify the server process started and the catalog loaded: `uv run design-pattern-mcp --health` prints `OK` plus a JSON readiness report (records, language files, aliases)
 3. Confirm the TEI embedder is healthy: `docker compose -f docker/docker-compose.yml ps` (healthchecks with 120 s embed-model start period)
 
+### "pull access denied for design-pattern-tei-..."
+
+Compose is looking for images you haven't built. Create `docker/.env` from `docker/.env.example` to use the published ones ([Quickstart](#run-the-full-server-recommendations-and-designs)), or [build them yourself](#build-the-images-yourself).
+
 ### "Connection refused" or startup failure
 
 Index warm-up refuses server start when the embedder is unreachable (fail-fast rather than breaking your first request):
@@ -793,8 +857,9 @@ docker compose -f docker/docker-compose.yml logs design-pattern-tei-embed
 
 Local non-Docker runs must point `EMBEDDER_BASE_URL` / `RERANKER_BASE_URL` at reachable endpoints — or start with `--offline`.
 
-### LLM provider errors (502 / 401)
+### LLM provider errors (401 / 410 / 502)
 
+- 410 or `ModelDeprecated`: the provider retired the model. Set a current one as `GENERATOR_MODEL` in `docker/.env` and run the start command again
 - Confirm `GENERATOR_API_KEY` (or `OPENCODE_API_KEY` on the dev stack) is set and not expired
 - Verify `GENERATOR_BASE_URL` matches your provider's endpoint
 - After 3 consecutive transport failures the circuit opens for 60 s (`..._CIRCUIT_BREAKER_*` knobs); auth/configuration 4xx never count toward it
@@ -836,7 +901,7 @@ One full-text rerank request already saturates the TEI sidecar's 16,384-token in
 | `make benchmark-live` / `make benchmark-analyze` / `make benchmark-compare` / `make benchmark-selfcheck` | Benchmark harness (see above) |
 | `make embed-cache` | Force-regenerate `data/dense-cache/` |
 | `make docker-build-all` | Build every image: server, TEI pair, style head (dense cache baked in) |
-| `make docker-up` / `make docker-down` | Start / stop the dev stack |
+| `make docker-up-gpu` (alias `docker-up`) / `make docker-up-cpu` / `make docker-down` | Start the dev stack with or without a GPU / stop it |
 | `make client-analyze` / `make client-design` / `make client-async` | Demo clients against `http://localhost:8822/mcp` |
 | `make docker-publish` | Push the server image to Docker Hub + GHCR (+ git tag) |
 
@@ -848,7 +913,7 @@ uv run pre-commit install  # First-time setup: commit hook
 make check-all             # before pushing
 make test-unit             # behavioral oracle
 uv run mypy --strict       # src/ is strict; must exit 0
-make docker-up             # after image-affecting changes
+make docker-build-all && make docker-up   # after image-affecting changes (without image lines in docker/.env)
 ```
 
 Ground rules (from `AGENTS.md`): `src/` is mypy-strict; schema changes change `docs/implementation-guide.md` + the schema + the code in the same commit; pipeline control-flow changes update the matching FizzBee model in the same PR.
@@ -857,18 +922,16 @@ Ground rules (from `AGENTS.md`): `src/` is mypy-strict; schema changes change `d
 
 ## Publishing
 
-Four images are published to two registries; all ride the umbrella `docker-publish-all` target, and each sidecar lane has its own on-demand target:
+This repo publishes the MCP server and the style head. The search models are shared by all four pattern servers and published from [pattern-tei-infra](https://github.com/olk/pattern-tei-infra) under the same version tag:
 
-| Image | Docker Hub | GHCR | Tags |
+| Image | Docker Hub | GHCR | Published from |
 |---|---|---|---|
-| MCP server | `olkowa/design-pattern-mcp` | `ghcr.io/olk/design-pattern-mcp` | `$(DOCKER_TAG)`, `latest` |
-| TEI embedder | `olkowa/pattern-tei-embed-gpu` | `ghcr.io/olk/pattern-tei-embed-gpu` | `$(DOCKER_TAG)`, `latest` |
-| TEI reranker | `olkowa/pattern-tei-rerank-gpu` | `ghcr.io/olk/pattern-tei-rerank-gpu` | `$(DOCKER_TAG)`, `latest` |
-| Style head | `olkowa/design-pattern-style-head` | `ghcr.io/olk/design-pattern-style-head` | `$(DOCKER_TAG)`, `latest` |
+| MCP server | `olkowa/design-pattern-mcp` | `ghcr.io/olk/design-pattern-mcp` | this repo |
+| Style head | `olkowa/design-pattern-style-head` | `ghcr.io/olk/design-pattern-style-head` | this repo |
+| TEI embedder | `olkowa/pattern-tei-embed-gpu`, `olkowa/pattern-tei-embed-cpu` | `ghcr.io/olk/pattern-tei-embed-*` | pattern-tei-infra |
+| TEI reranker | `olkowa/pattern-tei-rerank-gpu`, `olkowa/pattern-tei-rerank-cpu` | `ghcr.io/olk/pattern-tei-rerank-*` | pattern-tei-infra |
 
-All four images share the same `$(DOCKER_TAG)` (the version from `pyproject.toml`). The TEI `-gpu` repos are this project's own (the un-suffixed `pattern-tei-*` repos stay with the sibling `architecture-pattern-mcp` server) — blob deduplication keeps re-tagging unchanged TEI images cheap, and TEI pushes can be skipped when the sidecars are unchanged.
-
-> **Bandwidth note:** the TEI embedder image is ~7.3 GB (safetensors weights baked in; reranker ~6.7 GB). First push to each registry is ~7 GB upload. Subsequent pushes are incremental — only changed layers are transferred.
+Every image is tagged with `$(DOCKER_TAG)` (the version from `pyproject.toml`) and `latest`.
 
 ### Prerequisites
 
@@ -882,9 +945,7 @@ All four images share the same `$(DOCKER_TAG)` (the version from `pyproject.toml
 # 1. Login to GHCR (interactive — paste token at the password prompt)
 docker login ghcr.io -u olk
 
-# 2. Build and push every image (MCP + TEI embedder + TEI reranker + style head)
-#    The umbrella target builds the MCP image, tags it, pushes it, creates the git tag,
-#    then builds and pushes the TEI pair and the style head in sequence.
+# 2. Build, tag and push the MCP image and the style head, and create the git tag
 make docker-publish-all
 
 # 3. Logout from GHCR immediately after publishing
@@ -892,7 +953,16 @@ make docker-publish-all
 docker logout ghcr.io
 ```
 
-On subsequent publishes repeat steps 1–3. If your PAT has expired, generate a new one at the link above. `make docker-publish` pushes only the MCP server image (plus the `v$(DOCKER_TAG)` git tag and the MCP Registry entry via `mcp-publisher`); `make docker-publish-tei` pushes only the two TEI sidecars; `make docker-publish-style-head` pushes the style head individually (same two registries), and all four ride `docker-publish-all`.
+On subsequent publishes repeat steps 1–3. If your PAT has expired, generate a new one at the link above. `make docker-publish` pushes only the MCP server image (plus the `v$(DOCKER_TAG)` git tag and the MCP Registry entry via `mcp-publisher`); `make docker-publish-style-head` pushes only the style head.
+
+### Docker Hub pages
+
+Docker Hub doesn't read this repository, so update both pages by hand after a release. Paste the file into **Repository overview**, and set the description and the categories *Developer tools* and *Machine learning & AI*:
+
+| Image | File | Description |
+|---|---|---|
+| `olkowa/design-pattern-mcp` | [docs/dockerhub.md](docs/dockerhub.md) | `MCP server with 486 design patterns in 13 languages for Claude Code, Codex and other coding agents` |
+| `olkowa/design-pattern-style-head` | [docs/dockerhub-style-head.md](docs/dockerhub-style-head.md) | `Small CPU text classifier that picks the architecture style for the design-pattern-mcp server` |
 
 ### First push — set packages public (GHCR only)
 
@@ -901,15 +971,13 @@ GHCR packages default to **private**. After the first `make docker-publish-all`,
 | Package | Settings URL |
 |---|---|
 | MCP server | `https://github.com/users/olk/packages/container/design-pattern-mcp/settings` |
-| TEI embedder | `https://github.com/users/olk/packages/container/pattern-tei-embed-gpu/settings` |
-| TEI reranker | `https://github.com/users/olk/packages/container/pattern-tei-rerank-gpu/settings` |
 | Style head | `https://github.com/users/olk/packages/container/design-pattern-style-head/settings` |
 
 Set each to **Public** and save.
 
 ### Partial failure recovery
 
-If the push fails mid-way (e.g., GHCR auth was not configured), Docker Hub layers are already uploaded. After fixing auth, re-running `make docker-publish-all` is safe — each registry reports a cache hit for already-uploaded layers and completes the remaining push. For targeted retries, the TEI sidecars can be pushed with `make docker-publish-tei` and the style head with `make docker-publish-style-head`.
+If the push fails mid-way (e.g., GHCR auth was not configured), Docker Hub layers are already uploaded. After fixing auth, re-running `make docker-publish-all` is safe — each registry reports a cache hit for already-uploaded layers and completes the remaining push. For a targeted retry, push the style head with `make docker-publish-style-head`.
 
 ---
 
@@ -921,23 +989,10 @@ The server can run as a systemd service on any systemd-based Linux host. It star
 |---|---|
 | `systemd/design-pattern-mcp.service` | The systemd unit |
 | `systemd/docker-compose.yml` | Production compose variant (no `build:`, absolute paths, container port 8050) |
-| `systemd/README.md` | Full runbook: install, verify, troubleshooting |
+| `systemd/docker-compose.cpu.yml` | CPU lane overlay for GPU-less TEI hosts |
+| `systemd/README.md` | How the stack works, day-2 operations |
 
-The production compose is the deployment variant of the dev file: pre-built images only, absolute paths, deployable to `/etc/design-pattern-mcp/`. The TEI sidecars live in the shared [pattern-tei-infra](https://github.com/olk/pattern-tei-infra) stack; this stack joins its Docker network and reaches them by DNS name. Start the service only after the shared TEI infra is `active (running)`.
-
-```bash
-# Fast path (see INSTALL.md Path B for the full verified sequence):
-VERSION=$(grep -m 1 '^version' pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
-docker pull "olkowa/design-pattern-mcp:${VERSION}"
-docker tag "olkowa/design-pattern-mcp:${VERSION}" design-pattern-mcp:latest
-docker pull "olkowa/design-pattern-style-head:${VERSION}"
-docker tag "olkowa/design-pattern-style-head:${VERSION}" design-pattern-style-head:latest
-sudo install -d /etc/design-pattern-mcp/config
-sudo install -m 644 systemd/docker-compose.yml /etc/design-pattern-mcp/
-sudo install -m 644 config/config.json /etc/design-pattern-mcp/config/
-sudo install -m 644 systemd/design-pattern-mcp.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now design-pattern-mcp
-```
+The production compose is the deployment variant of the dev file: pre-built images only, absolute paths, deployable to `/etc/design-pattern-mcp/`. The TEI sidecars live in the shared [pattern-tei-infra](https://github.com/olk/pattern-tei-infra) stack; this stack joins its Docker network and reaches them by DNS name. INSTALL.md Path B installs both, in the right order.
 
 Day-to-day: `systemctl start|stop|restart design-pattern-mcp`, logs via `journalctl -u design-pattern-mcp -f`. Full details in `systemd/README.md`.
 

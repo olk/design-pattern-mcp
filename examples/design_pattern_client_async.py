@@ -166,7 +166,8 @@ async def amain() -> int:
         # the server is up, so the startup block would be misleading.
         print(f"MCP tool error: {exc}", file=sys.stderr)
         return 1
-    except (ClientError, McpError) as exc:
+    except (ClientError, McpError, RuntimeError) as exc:
+        # fastmcp raises a plain RuntimeError when nothing listens on the port.
         print(f"MCP transport error: {exc}", file=sys.stderr)
         print_startup_hint()
         return 1

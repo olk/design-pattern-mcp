@@ -95,7 +95,7 @@ case "$MODE" in
       [ -f data/dense-cache/manifest.json ] && [ -f data/dense-cache/vectors.npy ] \
         || die "warm dense cache required for $MODE (data/dense-cache incomplete) — run: make dense-cache"
       export GENERATOR_PROVIDER="${GENERATOR_PROVIDER:-opencode-go}"
-      export GENERATOR_MODEL="${GENERATOR_MODEL:-openai/muse-spark-1.3-contributor}"
+      export GENERATOR_MODEL="${GENERATOR_MODEL:-openai/deepseek-v4.1-flash}"
       export GENERATOR_BASE_URL="${GENERATOR_BASE_URL:-https://opencode.ai/zen/go/v1}"
       export GENERATOR_API_KEY="${GENERATOR_API_KEY:-${OPENCODE_API_KEY:-}}"
       export GENERATOR_SESSION_ID="${GENERATOR_SESSION_ID:-design-pattern-mcp-benchmark}"

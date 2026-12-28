@@ -16,25 +16,20 @@ client can stay responsive.
 
 ## Quick Start
 
-**Terminal 1 — start the server (Docker dev stack):**
+Start the server as described in the
+[Quickstart](../README.md#run-the-full-server-recommendations-and-designs), then run the client:
 
 ```bash
-make docker-up
-# Server reachable on http://localhost:8822/mcp
+make client-analyze  # analyze (fast)
+make client-design   # full design
+make client-async    # submit + poll + result via the job trio
 ```
 
-(or a local server: `python -m src.main` → http://0.0.0.0:8050/mcp)
-
-**Terminal 2 — run the client:**
+The clients use the Docker stack at `http://localhost:8822/mcp`. For a server elsewhere,
+set `CLIENT_URL`:
 
 ```bash
-uv run python examples/design_pattern_client.py                  # analyze (fast)
-uv run python examples/design_pattern_client.py --tool design    # full design
-
-# or via make (server on http://localhost:8822/mcp):
-make client-analyze
-make client-design
-make client-async    # submit + poll + result via the job trio
+CLIENT_URL=http://localhost:8050/mcp uv run python examples/design_pattern_client.py --tool design
 ```
 
 ## Output

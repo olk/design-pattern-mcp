@@ -38,7 +38,7 @@ a development escape hatch only (TEI sidecars via `make benchmark-sidecars-up`);
 documented results come from the containerized path.
 
 `make benchmark-live` / `make benchmark-analyze` inject the dev stack's provider defaults
-(Muse Spark via `OPENCODE_API_KEY`) into the benchmark container, which also uses the
+(DeepSeek V4.1 Flash via `OPENCODE_API_KEY`) into the benchmark container, which also uses the
 image-embedded reasoning MCP entry points the shipped config names (`make install-mcps` is
 no longer needed for benchmarks). Without a generator or reasoning backend the pipeline
 still runs: each phase degrades silently and the manifest's `reasoning_health` records

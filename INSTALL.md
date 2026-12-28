@@ -30,8 +30,10 @@ prefer HTTPS for unattended runs.
 | Component | Image (Docker Hub — public registry) | Role |
 |---|---|---|
 | MCP server | `olkowa/design-pattern-mcp` | Tool server, streamable-http (container port 8050 both stacks) |
-| TEI embedder | `olkowa/pattern-tei-embed-gpu` | Qwen3-Embedding-0.6B sidecar; required for retrieval (CUDA, sm_61 minimum) |
-| TEI reranker | `olkowa/pattern-tei-rerank-gpu` | Reranker sidecar (`gte-reranker-modernbert-base`); required for retrieval (CUDA, sm_61 minimum) |
+| TEI embedder (GPU lane) | `olkowa/pattern-tei-embed-gpu` | Qwen3-Embedding-0.6B sidecar; required for retrieval (CUDA, sm_61 minimum) |
+| TEI reranker (GPU lane) | `olkowa/pattern-tei-rerank-gpu` | Reranker sidecar (`gte-reranker-modernbert-base`); required for retrieval (CUDA, sm_61 minimum) |
+| TEI embedder (CPU lane) | `olkowa/pattern-tei-embed-cpu` | Same model, no GPU needed |
+| TEI reranker (CPU lane) | `olkowa/pattern-tei-rerank-cpu` | Same model, no GPU needed |
 | Style head | `olkowa/design-pattern-style-head` | Ch2 style seam (TF-IDF + linear SVM, CPU); versions with the MCP release |
 
 Container ports (all stacks): MCP `8050`, TEI embed/rerank `8080`
@@ -40,11 +42,8 @@ Only the MCP port (plus the dev style-head loopback publish below) is
 published to the host; TEI is reached over Docker DNS / the shared network.
 
 Tags: `latest` plus a pinned release tag per image — the same version tag for
-all four, TEI embed/rerank included (`make docker-publish-tei` pushes the `-gpu`
-TEI pair with the MCP version). Only `-gpu` is published; the `-cpu` pair is a
-local build (`make docker-build-tei-cpu`, images
-`design-pattern-tei-embed-cpu:latest` /
-`design-pattern-tei-rerank-cpu:latest`).
+all of them, both TEI pairs included. Which pair is pulled depends on the lane
+(step 0).
 Use Docker Hub. Images are **linux/amd64 only**; sm_61 is the only GPU hardware
 tested (sm_60 and below unsupported). `make docker-build-base` builds server +
 GPU TEI pair + style head locally (it needs no GPU at build time — nvcc
@@ -64,8 +63,8 @@ step 0, before pulling anything):
 
 | Lane | TEI images | When |
 |---|---|---|
-| GPU (default) | Hub `-gpu:${TAG}` (Path A) or retagged `:latest` (Path B) | `nvidia-smi -L` works AND a CDI device list exists (step 0) |
-| CPU | local `-cpu:latest` (`make docker-build-tei-cpu` in A0/B0) | no NVIDIA GPU / no CDI; same model repos, shared dense cache (cache build ~19 min CPU vs ~5 min GPU) |
+| GPU (default) | Hub `-gpu:${TAG}` | `nvidia-smi -L` works AND a CDI device list exists (step 0) |
+| CPU | Hub `-cpu:${TAG}` | no NVIDIA GPU / no CDI; same model repos, shared dense cache (cache build ~19 min CPU vs ~5 min GPU, only needed for local server builds) |
 
 Both paths use fixed host ports (8822 dev, 8812 systemd), so dev and
 systemd stacks run concurrently. Container names
@@ -94,7 +93,8 @@ id -nG | tr ' ' '\n' | grep -qx docker && echo "docker group: OK"   # else: sudo
 [ "$(id -un)" != root ] && echo "non-root user: OK"   # run as the login user; sudo per-command for Path B
 python3 -m json.tool config/config.json > /dev/null && echo "config JSON: OK"
 
-# Disk — numeric check, ≥ 18 GB free (MCP ≈ 1 GB with baked dense cache, TEI ≈ 14 GB).
+# Disk — numeric check, ≥ 18 GB free (MCP ≈ 1 GB with baked dense cache, TEI ≈ 14 GB
+# on the GPU lane; the CPU lane needs ≈ 5 GB in total).
 [ "$(df --output=avail -B1G /var/lib/docker | tail -1 | tr -d ' ')" -ge 18 ] && echo "disk >=18G: OK"
 
 # Ports — must print "ports free: OK" on a fresh host. (On a re-install over a
@@ -104,14 +104,14 @@ python3 -m json.tool config/config.json > /dev/null && echo "config JSON: OK"
 # GPU-vs-CPU lane decision — run BEFORE any pull/build. gpu = nvidia-smi works
 # AND a CDI device list exists (both compose stacks reserve the GPU via CDI:
 # driver cdi, nvidia.com/gpu=all). Anything else (no GPU, no
-# /var/run/cdi/nvidia.yaml, no nvidia-container-toolkit) = cpu lane: follow the
-# CPU boxes in A0/B0 from the start and do NOT pull the -gpu images.
+# /var/run/cdi/nvidia.yaml, no nvidia-container-toolkit) = cpu lane.
 if nvidia-smi -L >/dev/null 2>&1 \
   && (test -f /var/run/cdi/nvidia.yaml || nvidia-ctk cdi list >/dev/null 2>&1); then
-  echo "LANE=gpu"
+  export LANE=gpu
 else
-  echo "LANE=cpu"
+  export LANE=cpu
 fi
+echo "LANE=$LANE"   # A1, A2, A4, B0 and B2 read it; in a new shell, export the same value again
 ```
 
 For Path B additionally:
@@ -121,9 +121,12 @@ systemctl is-system-running                 # expect "running" or "degraded"
 sudo -n true && echo "non-interactive sudo: OK"   # must print OK; a password prompt hangs an unattended run
 ```
 
-Generator LLM key (both paths): the deployed stack defaults to **Muse Spark
-1.3 Contributor** (via the OpenCode Go gateway,
-`https://opencode.ai/zen/go/v1`) as generator LLM. Obtaining the key is a
+Generator LLM key (both paths): the deployed stack defaults to **DeepSeek V4.1
+Flash** (via the OpenCode Go gateway, `https://opencode.ai/zen/go/v1`) as
+generator LLM. OpenCode Go is a paid plan
+([opencode.ai/docs/console/go](https://opencode.ai/docs/console/go)) and serves
+DeepSeek only to workspaces that allow the region **Global** (OpenCode console,
+Settings › Privacy). Obtaining the key is a
 **human step** (from your OpenCode account) — an agent cannot mint it. Export
 a real key before continuing; the `.env` steps below fail fast when it is
 missing. To use another provider (OpenAI, MiniMax, DeepSeek, Ollama, …) see
@@ -145,37 +148,25 @@ plus `TEI_IMAGE_CPU` / `TEI_RERANK_IMAGE_CPU` consumed only by the CPU
 overlay) and resolved from an env file.
 
 ```bash
-# A0. CPU lane ONLY (LANE=cpu from step 0): build the -cpu TEI pair now, before
-#     A1. GPU lane: skip A0 entirely.
-make docker-build-tei-cpu
-docker image inspect design-pattern-tei-embed-cpu:latest design-pattern-tei-rerank-cpu:latest \
-  > /dev/null && echo "cpu TEI images: OK"   # must print: cpu TEI images: OK
-```
-
-```bash
 # A1. Resolve the release tag and pull the Hub images. One tag for all images —
 #     the TEI pair carries the MCP release tag. Never mix tags across images.
 VERSION=$(grep -m 1 '^version' pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/') \
-  && test -n "$VERSION" && echo "VERSION=$VERSION"   # expect e.g. VERSION=1.2.0
+  && test -n "$VERSION" && echo "VERSION=$VERSION"   # expect e.g. VERSION=1.2.1
 TAG="$VERSION"
-# GPU lane pulls all four; CPU lane pulls MCP + style head only (TEI is the A0 local build).
-for img in design-pattern-mcp design-pattern-style-head; do
-  docker pull "olkowa/${img}:${TAG}" || echo "PULL_FAILED=olkowa/${img}:${TAG}"
-done
-# GPU lane only:
-for img in pattern-tei-embed-gpu pattern-tei-rerank-gpu; do
+: "${LANE:?export LANE=gpu or LANE=cpu (step 0)}"
+for img in design-pattern-mcp design-pattern-style-head "pattern-tei-embed-${LANE}" "pattern-tei-rerank-${LANE}"; do
   docker pull "olkowa/${img}:${TAG}" || echo "PULL_FAILED=olkowa/${img}:${TAG}"
 done
 # ^ no PULL_FAILED line = done. If any PULL_FAILED (no published release for
 # $VERSION — confirm at https://hub.docker.com/r/olkowa/design-pattern-mcp/tags):
-# list Hub tags, then re-run ONLY the loops above with TAG=latest:
-curl -fsS 'https://hub.docker.com/v2/repositories/Olkowa/design-pattern-mcp/tags?page_size=100' \
+# list Hub tags, then re-run ONLY the loop above with TAG=latest:
+curl -fsS 'https://hub.docker.com/v2/repositories/olkowa/design-pattern-mcp/tags?page_size=100' \
   | python3 -c "import json,sys; print('\n'.join(r['name'] for r in json.load(sys.stdin)['results']))"
-#   TAG=latest   # then re-run the pull loop(s) above
+#   TAG=latest   # then re-run the pull loop above
 # Local-build fallback instead of Hub (all lanes): server + GPU TEI pair + style head.
-# GPU-less host: warm the cache through the CPU sidecar FIRST so the server
-# image bakes it (plain `make docker-build` would try the GPU sidecar):
-#   make embed-cache-cpu   # GPU-less hosts only
+# GPU-less host: build the -cpu TEI pair and warm the cache through it FIRST so the
+# server image bakes it (plain `make docker-build` would try the GPU sidecar):
+#   make docker-build-tei-cpu embed-cache-cpu   # GPU-less hosts only
 #   make docker-build-base # (or: make docker-build docker-build-style-head — skips the GPU-only TEI pair)
 # then use the "local :latest builds" A2 variant below.
 # If ONLY the style-head pull 404s (unpublished): make docker-build-style-head,
@@ -190,16 +181,19 @@ MCP_IMAGE=olkowa/design-pattern-mcp:${TAG}
 TEI_IMAGE=olkowa/pattern-tei-embed-gpu:${TAG}
 TEI_RERANK_IMAGE=olkowa/pattern-tei-rerank-gpu:${TAG}
 STYLE_HEAD_IMAGE=olkowa/design-pattern-style-head:${TAG}
-TEI_IMAGE_CPU=design-pattern-tei-embed-cpu:latest
-TEI_RERANK_IMAGE_CPU=design-pattern-tei-rerank-cpu:latest
+TEI_IMAGE_CPU=olkowa/pattern-tei-embed-cpu:${TAG}
+TEI_RERANK_IMAGE_CPU=olkowa/pattern-tei-rerank-cpu:${TAG}
 OPENCODE_API_KEY=${OPENCODE_API_KEY:?Set OPENCODE_API_KEY to a real key before running A2}
+GENERATOR_MODEL=openai/deepseek-v4.1-flash
 EOF
-# Variant L (local :latest builds) — replace the four Hub lines above with:
+# Variant L (local :latest builds) — replace the six Hub lines above with:
 # MCP_IMAGE=design-pattern-mcp:latest
 # TEI_IMAGE=design-pattern-tei-embed-gpu:latest
 # TEI_RERANK_IMAGE=design-pattern-tei-rerank-gpu:latest
 # STYLE_HEAD_IMAGE=design-pattern-style-head:latest
-# (keep the two TEI_*_CPU lines and OPENCODE_API_KEY as in variant H)
+# TEI_IMAGE_CPU=design-pattern-tei-embed-cpu:latest
+# TEI_RERANK_IMAGE_CPU=design-pattern-tei-rerank-cpu:latest
+# (keep OPENCODE_API_KEY and GENERATOR_MODEL as in variant H)
 chmod 600 docker/.env
 grep -q 'REPLACE-ME' docker/.env && echo "PLACEHOLDER KEY STILL SET — fix A2" || echo "env key placeholder gone: OK"
 
@@ -216,17 +210,18 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml config | grep
 #     image: design-pattern-tei-embed-gpu:latest
 #     image: design-pattern-tei-rerank-gpu:latest
 # CPU lane: repeat with the overlay appended — the embed/rerank lines must read
-# design-pattern-tei-embed-cpu:latest / design-pattern-tei-rerank-cpu:latest:
+# olkowa/pattern-tei-embed-cpu:TAG / olkowa/pattern-tei-rerank-cpu:TAG:
 #   docker compose --env-file docker/.env -f docker/docker-compose.yml -f docker/docker-compose.cpu.yml config | grep -E 'image:' | sort
 
 # A4. Start. TEI sidecars cold-start model weights; first start takes ~2 min.
 #     (Published server images bake in the dense embedding cache; a locally
 #     built cache-less image instead embeds the whole catalog at first start,
 #     ~5 min via the GPU sidecar vs ~19 min via the CPU sidecar — full-catalog cache build only.)
-# GPU lane:
-docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
-# CPU lane (use INSTEAD of the line above):
-# docker compose --env-file docker/.env -f docker/docker-compose.yml -f docker/docker-compose.cpu.yml up -d
+if [ "${LANE:?export LANE=gpu or LANE=cpu (step 0)}" = cpu ]; then
+  docker compose --env-file docker/.env -f docker/docker-compose.yml -f docker/docker-compose.cpu.yml up -d
+else
+  docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
+fi
 
 # A5. Health — all four containers must reach "healthy". Two phases because the
 #     server's first start can take much longer than the sidecars'.
@@ -285,7 +280,7 @@ Layout on the host:
 
 | Path | Content |
 |---|---|
-| `/etc/pattern-tei-infra/` | TEI compose (from the `pattern-tei-infra` repo) |
+| `/etc/pattern-tei-infra/` | TEI compose + CPU overlay (from the `pattern-tei-infra` repo) and `.env` (lane + image names, written by B0) |
 | `/etc/systemd/system/pattern-tei-infra.service` | TEI stack unit |
 | `/etc/design-pattern-mcp/` | MCP compose + CPU overlay + `.env` |
 | `/etc/design-pattern-mcp/config/config.json` | MCP configuration |
@@ -314,7 +309,7 @@ Otherwise install it:
 
 ```bash
 VERSION=$(grep -m 1 '^version' pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/') \
-  && test -n "$VERSION" && echo "VERSION=$VERSION"   # TEI images carry the MCP release tag; expect e.g. VERSION=1.2.0
+  && test -n "$VERSION" && echo "VERSION=$VERSION"   # TEI images carry the MCP release tag; expect e.g. VERSION=1.2.1
 TAG="$VERSION"
 # Idempotent re-clone (rm first so retries never fail on "already exists").
 # Unpinned main by design — record the SHA in the install log for traceability.
@@ -324,26 +319,24 @@ git -C /tmp/pattern-tei-infra rev-parse --short HEAD
 test -f /tmp/pattern-tei-infra/docker-compose.yml \
   -a -f /tmp/pattern-tei-infra/pattern-tei-infra.service && echo "infra files: OK"
 
-# GPU lane: pull Hub images and retag to the local names the infra compose
-# expects (pattern-tei-embed:latest / pattern-tei-rerank:latest).
-for img in pattern-tei-embed-gpu pattern-tei-rerank-gpu; do
+# Pull the image pair for the lane.
+: "${LANE:?export LANE=gpu or LANE=cpu (step 0)}"
+for img in "pattern-tei-embed-${LANE}" "pattern-tei-rerank-${LANE}"; do
   docker pull "olkowa/${img}:${TAG}" || echo "PULL_FAILED=olkowa/${img}:${TAG}"
 done
 # ^ on PULL_FAILED, list tags and re-run the loop with TAG=latest (same command as A1):
-#   curl -fsS 'https://hub.docker.com/v2/repositories/Olkowa/design-pattern-mcp/tags?page_size=100' | python3 -c "import json,sys; print('\n'.join(r['name'] for r in json.load(sys.stdin)['results']))"
-docker tag "olkowa/pattern-tei-embed-gpu:${TAG}" pattern-tei-embed:latest
-docker tag "olkowa/pattern-tei-rerank-gpu:${TAG}" pattern-tei-rerank:latest
-
-# CPU lane: build + retag the -cpu images INSTEAD of the pull+retag block above.
-# make docker-build-tei-cpu
-# docker image inspect design-pattern-tei-embed-cpu:latest design-pattern-tei-rerank-cpu:latest > /dev/null && echo "cpu TEI images: OK"
-# docker tag design-pattern-tei-embed-cpu:latest pattern-tei-embed:latest
-# docker tag design-pattern-tei-rerank-cpu:latest pattern-tei-rerank:latest
-# (Same models, shared dense cache. The MCP side of the CPU lane is one .env
-# line in B2 — COMPOSE_FILE — no other change.)
+#   curl -fsS 'https://hub.docker.com/v2/repositories/olkowa/design-pattern-mcp/tags?page_size=100' | python3 -c "import json,sys; print('\n'.join(r['name'] for r in json.load(sys.stdin)['results']))"
 
 sudo install -d /etc/pattern-tei-infra
-sudo install -m 644 /tmp/pattern-tei-infra/docker-compose.yml /etc/pattern-tei-infra/
+sudo install -m 644 /tmp/pattern-tei-infra/docker-compose.yml /tmp/pattern-tei-infra/docker-compose.cpu.yml /etc/pattern-tei-infra/
+# Lane + image names. The infra compose reads TEI_IMAGE / TEI_RERANK_IMAGE, with the CPU
+# overlay TEI_IMAGE_CPU / TEI_RERANK_IMAGE_CPU, from this file. No retagging needed.
+if [ "$LANE" = gpu ]; then
+  printf 'TEI_IMAGE=olkowa/pattern-tei-embed-gpu:%s\nTEI_RERANK_IMAGE=olkowa/pattern-tei-rerank-gpu:%s\n' "$TAG" "$TAG"
+else
+  printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml\nTEI_IMAGE_CPU=olkowa/pattern-tei-embed-cpu:%s\nTEI_RERANK_IMAGE_CPU=olkowa/pattern-tei-rerank-cpu:%s\n' "$TAG" "$TAG"
+fi | sudo tee /etc/pattern-tei-infra/.env > /dev/null
+(cd /etc/pattern-tei-infra && docker compose config --images)   # must print the two images pulled above
 sed "s/^User=graemer$/User=$(id -un)/" /tmp/pattern-tei-infra/pattern-tei-infra.service \
   | sudo tee /etc/systemd/system/pattern-tei-infra.service > /dev/null
 grep -q "^User=$(id -un)$" /etc/systemd/system/pattern-tei-infra.service && echo "infra User=: OK"
@@ -362,7 +355,7 @@ docker inspect -f '{{.Name}} {{.State.Health.Status}}' pattern-tei-embed pattern
 # ^ both lines must end with "healthy"
 ```
 
-### B1 — images under the local names the unit checks
+### B1 — images under the local names the compose file uses
 
 ```bash
 VERSION=$(grep -m 1 '^version' pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/') \
@@ -374,18 +367,15 @@ done
 # ^ on PULL_FAILED (no published release yet): either re-run the loop with
 # TAG=latest (list tags with the A1 curl|python3 command), or build locally and
 # skip the retag — `make embed-cache-cpu` first on a GPU-less host so the server
-# image bakes a warm cache, then `make docker-build-base`; the unit inspects the
+# image bakes a warm cache, then `make docker-build-base`; the compose file uses the
 # `:latest` tags, which the local builds already carry. (The GPU TEI pair that
 # docker-build-base also builds is unused here — TEI is external in Path B.)
 docker tag "olkowa/design-pattern-mcp:${TAG}" design-pattern-mcp:latest
 docker tag "olkowa/design-pattern-style-head:${TAG}" design-pattern-style-head:latest
-# Pre-verify exactly what the unit's ExecStartPre will inspect (fail here, not at B3):
+# Check both names now (fail here, not at B3):
 docker image inspect design-pattern-mcp:latest design-pattern-style-head:latest > /dev/null \
   && echo "unit images: OK"   # must print: unit images: OK
 ```
-
-(`design-pattern-mcp.service` runs `ExecStartPre=docker image inspect` on both
-`:latest` tags — the retags are what make that pass.)
 
 ### B2 — configuration files under `/etc/design-pattern-mcp/`
 
@@ -403,13 +393,18 @@ sudo install -m 644 config/config.json /etc/design-pattern-mcp/config/
 # .env — read by the unit (EnvironmentFile) and by compose interpolation.
 # root:docker 640: the service runs as a non-root docker-group user, which
 # must be able to read the file; the docker group is effectively privileged.
+# No comments after the values: systemd would make them part of the value.
 sudo tee /etc/design-pattern-mcp/.env > /dev/null <<EOF
 OPENCODE_API_KEY=${OPENCODE_API_KEY:?Set OPENCODE_API_KEY to a real key before running B2}
+GENERATOR_MODEL=openai/deepseek-v4.1-flash
+MCP_HOST_PORT=8812
 COMPOSE_PROJECT_NAME=dpml-systemd
 EOF
-# CPU lane only: enable the overlay (this stack itself never needs a GPU; the
-# only lane difference here is the client batch size for the CPU TEI pair):
-#   echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml' | sudo tee -a /etc/design-pattern-mcp/.env > /dev/null
+# CPU lane: enable the overlay (this stack itself never needs a GPU; the only
+# lane difference here is the client batch size for the CPU TEI pair).
+if [ "${LANE:?export LANE=gpu or LANE=cpu (step 0)}" = cpu ]; then
+  echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml' | sudo tee -a /etc/design-pattern-mcp/.env > /dev/null
+fi
 sudo chown root:docker /etc/design-pattern-mcp/.env
 sudo chmod 640 /etc/design-pattern-mcp/.env
 stat -c '%U:%G %a' /etc/design-pattern-mcp/.env   # must print: root:docker 640
@@ -475,7 +470,7 @@ docker logs --tail 20 design-pattern-style-head
 **On by default**: `dense_cache.mode=auto` with `write=true` (Pydantic defaults,
 `config/config.json`, and both compose stacks) — the serving path always passes the
 cache, so neither deployment path has to enable anything (host `uv run` needs the
-`DENSE_CACHE_PATH` export shown in the README's Local Development block,
+`DENSE_CACHE_PATH` export shown in the README's Run from Source block,
 because the image default does not exist on a workstation). Off switches:
 `DENSE_CACHE_MODE=off` (compose stack or host run), `mode: off` in a config file.
 
@@ -539,22 +534,21 @@ probe embedding instead of a full corpus pass.
 
 ## Switching the generator LLM
 
-Both compose files default the five-line generator env block to Muse Spark.
-To use another LiteLLM provider, edit those five `GENERATOR_*` lines in the
-installed compose file — Path A: `docker/docker-compose.yml`; Path B:
-`/etc/design-pattern-mcp/docker-compose.yml` — e.g. for OpenAI:
+Both compose files read the generator settings from the env file (Path A:
+`docker/.env`, Path B: `/etc/design-pattern-mcp/.env`) and default to DeepSeek
+V4.1 Flash on the OpenCode Go gateway. To use another LiteLLM provider, replace
+the `OPENCODE_API_KEY` and `GENERATOR_MODEL` lines there — e.g. for OpenAI:
 
-```yaml
-      - GENERATOR_PROVIDER=openai
-      - GENERATOR_MODEL=openai/gpt-4o-mini      # LiteLLM syntax: provider/model
-      - GENERATOR_BASE_URL=https://api.openai.com/v1
-      - GENERATOR_API_KEY=${OPENAI_API_KEY}
-      - GENERATOR_SESSION_ID=${GENERATOR_SESSION_ID:-design-pattern-mcp}   # keep as-is (opencode-gateway header; ignored by other providers)
+```ini
+GENERATOR_PROVIDER=openai
+GENERATOR_MODEL=openai/MODEL-NAME
+GENERATOR_BASE_URL=https://api.openai.com/v1
+GENERATOR_API_KEY=sk-...
 ```
 
-then put `OPENAI_API_KEY=sk-...` in the env file (`docker/.env` resp.
-`/etc/design-pattern-mcp/.env`) and recreate (A: `down` + `up -d` with the
-same `-f` set as A4; B: `sudo systemctl reload design-pattern-mcp`).
+`GENERATOR_MODEL` uses LiteLLM syntax (`provider/model`). The model must be able
+to answer with JSON in a given structure. Then recreate (A: run A4 again; B:
+`sudo systemctl reload design-pattern-mcp`).
 Re-run the A6/B4 probe to confirm the server is up, then make one real tool
 call: `401`/`502` or `ERR_009` in the logs means the new key/endpoint is
 wrong. Full provider list:
@@ -565,7 +559,7 @@ wrong. Full provider list:
 | Symptom | Cause → fix |
 |---|---|
 | `GET /health` returns 404 | Expected — FastMCP streamable-http exposes no GET /health. Probe `POST /mcp` (A6/B4). |
-| `docker image inspect design-pattern-mcp:latest` failed (unit start) | B1 retag step missed or used a different tag. Re-run the B1 pre-verify line. |
+| `pull access denied for design-pattern-mcp` (unit start) | B1 retag step missed or used a different tag. Re-run the last line of B1. |
 | `network pattern-tei-shared not found` | TEI infra not running: check `docker network ls \| grep pattern-tei-shared`, then `sudo systemctl start pattern-tei-infra.service` and re-run the B0 verify block. |
 | MCP container unhealthy; logs show TEI connection errors | TEI still cold-starting (start_period 120 s) — recheck health after ~2 min; if persistent, verify B0 (Path B) or the dev sidecars (Path A). |
 | MCP container unhealthy for many minutes; logs show dense-cache re-embed | Cache-less image, empty volume, or an invalidated snapshot embeds the whole catalog at first start (~19 min via CPU, ~5 min via GPU — full-catalog cache build only; healthcheck start_period 1800 s). Wait, or rebuild with `make docker-build` (bakes the cache; `docker-build-all` builds the same server image plus the sidecars). A reset volume re-seeds from the image, so the re-embed happens once per new catalogue/model. |
@@ -573,6 +567,7 @@ wrong. Full provider list:
 | Log shows `Dense cache write failed` but startup continues | By design (best-effort write-back): the cache directory is read-only/root-owned or full. Fix ownership or point `DENSE_CACHE_PATH` at a writable directory; the run keeps the vectors it just embedded. |
 | Style-head container missing/unhealthy | Server keeps running (soft dependency) and the seam degrades to the LLM style. Check `docker logs design-pattern-style-head-dev` (Path A) / `docker logs design-pattern-style-head` (Path B); stand the seam down with `DECISIONS_STYLE_ENABLED=false` if you removed the sidecar on purpose. |
 | Container healthy but design tool calls fail with 401/502, or every LLM call returns `ERR_009` | Generator API key wrong/missing in the env file, or provider env block mismatched — see generator section. An env file written for an older release still uses the removed `DESIGN_PATTERN_` prefix (`DESIGN_PATTERN_GENERATOR_API_KEY`, `DESIGN_PATTERN_DENSE_CACHE_MODE`, …): strip it from every key, and reinstall `config/config.json` in the same step — its `{env:...}` placeholders carry the variable names. |
+| Design tool calls fail with 410 / `ModelDeprecated` | The provider retired the model (the default of release v1.2.0 is gone). Set a current `GENERATOR_MODEL` in the env file and recreate — see generator section. |
 | Tool calls rejected for ~60 s after 3 transport failures | Circuit breaker open (`..._CIRCUIT_BREAKER_*` knobs); check the provider key/endpoint, then wait out the cooldown. |
 | Unit fails reading environment file | `/etc/design-pattern-mcp/.env` missing or unreadable: recreate per B2 (`root:docker 640`, user in `docker` group). |
 | `start request repeated too quickly` | Earlier start failed; inspect `journalctl -u design-pattern-mcp -n 50`, fix, then `systemctl reset-failed design-pattern-mcp` and start again. |

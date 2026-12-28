@@ -66,11 +66,20 @@ def test_tool_error_never_prints_the_server_startup_block(
     assert "Start it with" not in captured.err
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ClientError("connection refused"),
+        # What fastmcp raises when nothing listens on the port.
+        RuntimeError("Client failed to connect: All connection attempts failed"),
+    ],
+    ids=["client-error", "connect-failure"],
+)
 def test_transport_error_prints_the_server_startup_block(
-    client: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    client: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], exc: Exception
 ) -> None:
     """An unreachable server is a transport failure and keeps the startup guidance."""
-    exit_code = _run_amain(client, monkeypatch, ClientError("connection refused"))
+    exit_code = _run_amain(client, monkeypatch, exc)
     captured = capsys.readouterr()
 
     assert exit_code == 1

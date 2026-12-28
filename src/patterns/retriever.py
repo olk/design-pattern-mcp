@@ -1,7 +1,8 @@
 """Hybrid retrieval index (§2.2, §6, §15): dense + BM25 legs, fusion, cross-encoder rerank.
 
-One document per ``JoinedPattern`` (§2.2 corpus unit — the catalog is the decision
-vocabulary; no intermediate slug layer). Two legs run over the same node set:
+One document per selectable ``JoinedPattern`` (§2.2 corpus unit — the catalog is the
+decision vocabulary; no intermediate slug layer). Background records (§10.2) are in
+neither leg. Two legs run over the same node set:
 
 - **Dense leg** — every pattern's ``JoinedPattern.document_text`` is embedded once at
   build time, L2-normalized, and stored in a FAISS ``IndexFlatIP``; because every
@@ -175,27 +176,30 @@ class RetrievalIndex:
         call propagates — startup warm-up refuses the server start (§2.2).
         """
         index = cls(catalog, embedder, reranker, retrieval, rerank_top_n, rerank_text)
-        names = tuple(catalog.records)
-        doc_texts = tuple(catalog.records[name].document_text for name in names)
-        capsule_texts = tuple(catalog.records[name].capsule_text for name in names)
+        doc_texts = {name: record.document_text for name, record in catalog.records.items()}
+        names = tuple(name for name in doc_texts if name not in catalog.background)
         index._names = names
-        index._doc_texts = doc_texts
-        index._capsule_texts = capsule_texts
+        index._doc_texts = tuple(doc_texts[name] for name in names)
+        index._capsule_texts = tuple(catalog.records[name].capsule_text for name in names)
         index._dense_cache = dense_cache
         index._dense_identity = identity
         if names:
-            index._faiss_index = await index._build_dense(doc_texts)
+            index._faiss_index = await index._build_dense(tuple(doc_texts.values()))
             index._bm25 = await index._build_bm25()
         logger.info("Retrieval index built: %d patterns (dense + BM25)", len(names))
         return index
 
     async def _build_dense(self, doc_texts: Sequence[str]) -> faiss.IndexFlatIP:
-        """Embed every document once, L2-normalize, index for inner product (§2.2)."""
+        """Embed every catalog record once, then index the selectable ones for inner product (§2.2).
+
+        The snapshot covers the whole catalog, so its fingerprint does not depend on
+        which records are background.
+        """
         if self._dense_cache is not None and self._dense_identity is not None:
             vectors, source = await resolve_dense_vectors(
                 config=self._dense_cache,
                 embedder=self._embedder,
-                names=self._names,
+                names=tuple(self._catalog.records),
                 doc_texts=list(doc_texts),
                 identity=self._dense_identity,
             )
@@ -214,7 +218,12 @@ class RetrievalIndex:
                 f"embedder returned {len(vectors)} vectors for {len(doc_texts)} documents",
                 hint="check the embedder endpoint and batch configuration (§2.2)",
             )
-        normalized = await asyncio.to_thread(l2_normalize_rows, vectors)
+        selectable = [
+            vectors[position]
+            for position, name in enumerate(self._catalog.records)
+            if name not in self._catalog.background
+        ]
+        normalized = await asyncio.to_thread(l2_normalize_rows, selectable)
         dimension = len(normalized[0])
         if any(len(row) != dimension for row in normalized):
             raise DesignPatternError(

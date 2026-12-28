@@ -88,7 +88,7 @@ Existing code/design to score?
 - `analyze_design` payload: `design_brief`, `decision_parts[]`, `selections{}` (primary, supporting, alternatives, veto ledger, weights) + `selected_patterns` + `categories`. No `applications[]` — call `generate_design` with this payload before implementing. A true `is_fallback` (or per-part `fallback_reason`) marks a selection with no eligible primary: fallback guidance, not a real match.
 
 ## Catalog and workflow aids
-- 486 patterns, 9 categories; `get_design_pattern` resolves aliases (`dto` → `data-transfer-object`).
+- 486 patterns, 9 categories; `get_design_pattern` resolves aliases (`dto` → `data-transfer-object`). 33 of them are background knowledge (principles, anti-patterns, strategic DDD): readable, never recommended.
 - Resources: `design-patterns://variants` (language → pattern → realizations) and `design-patterns://variants/{pattern}` (per-pattern slice); also reachable as `list_resources` / `read_resource` tools.
 - Prompts (also reachable as `list_prompts` / `get_prompt` tools): `select_design_patterns_workflow`, `explore_pattern_catalog`, `evaluate_my_design`, `compare_pattern_candidates`.
 

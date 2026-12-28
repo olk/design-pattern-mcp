@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import combinations
 from pathlib import Path
@@ -246,6 +247,8 @@ class PatternLoader:
     alias_map: dict[str, str]
     ambiguous_aliases: tuple[str, ...]
     enums: SchemaEnums
+    #: Records the catalog's Background section names (§10.2): readable, never selectable.
+    background: frozenset[str] = frozenset()
 
     def get_by_name(self, name: str) -> JoinedPattern | None:
         """Record by canonical name."""
@@ -281,6 +284,8 @@ _ROW_RE = re.compile(r"^\|\s*\*\*(.+?)\*\*")
 _SECTION_RE = re.compile(r"^##\s+(\d)\.\s+(.*)$")
 _SUBSECTION_RE = re.compile(r"^###\s+(.*)$")
 _BACKGROUND_RE = re.compile(r"^##\s+Background")
+#: Background bullets that enumerate names; the list ends at the first full stop.
+_BACKGROUND_LIST_RE = re.compile(r"^- \*\*(?:Principles|Anti-patterns|Modelling techniques):\*\*([^.]+)\.")
 
 
 def _kebab(text: str) -> str:
@@ -376,6 +381,24 @@ def parse_catalog_order(
             hint="the canonical order (§8.1) requires the catalog document's numbered sections",
         )
     return order, subgroups, unmatched
+
+
+def parse_background_names(catalog_doc: Path) -> tuple[str, ...]:
+    """Names in the catalog's Background section: its table rows and its name lists (§10.2)."""
+    names: list[str] = []
+    in_background = False
+    for line in catalog_doc.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            in_background = _BACKGROUND_RE.match(line) is not None
+        if not in_background:
+            continue
+        row = _ROW_RE.match(line)
+        listing = _BACKGROUND_LIST_RE.match(line)
+        if row is not None:
+            names.append(row.group(1))
+        elif listing is not None:
+            names.extend(name.strip() for name in listing.group(1).split("·"))
+    return tuple(names)
 
 
 def parse_out_of_scope_terms(catalog_doc: Path) -> tuple[str, ...]:
@@ -572,7 +595,8 @@ def load_catalog(pattern_dir: Path, docs_dir: Path) -> PatternLoader:
         records[name] = replace(records[name], subgroup=subgroup)
 
     aliases, ambiguous = _build_alias_index(records)
-    unplaced = sorted(set(records) - set(order))
+    background = _background_records(parse_background_names(catalog_doc), records, aliases, order)
+    unplaced = sorted(set(records) - set(order) - background)
     if not order and unmatched_rows:
         logger.warning(
             "No catalog row matched a record; canonical order falls back to name order",
@@ -586,6 +610,7 @@ def load_catalog(pattern_dir: Path, docs_dir: Path) -> PatternLoader:
             "aliases": len(aliases),
             "ambiguous_aliases": list(ambiguous),
             "unmatched_catalog_rows": unmatched_rows,
+            "background_records": len(background),
             "records_without_row": unplaced,
         },
     )
@@ -596,7 +621,21 @@ def load_catalog(pattern_dir: Path, docs_dir: Path) -> PatternLoader:
         alias_map=aliases,
         ambiguous_aliases=ambiguous,
         enums=enums,
+        background=background,
     )
+
+
+def _background_records(
+    names: Iterable[str], records: Container[str], aliases: Mapping[str, str], placed: Container[str]
+) -> frozenset[str]:
+    """Records the Background section names; a record with a numbered catalog row stays selectable."""
+    found: set[str] = set()
+    for name in names:
+        kebab = _kebab(name)
+        record = kebab if kebab in records else aliases.get(name.lower())
+        if record is not None and record not in placed:
+            found.add(record)
+    return frozenset(found)
 
 
 def _raise_if_problems(problems: list[str]) -> None:

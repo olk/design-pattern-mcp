@@ -60,7 +60,7 @@ Selektiert wird über `DesignPattern`-Records (`docs/pattern-schema.json`), mate
 
 ### 2.2 Retrieval-Index (einmalig beim Start, idempotenter Warm-up, Fail-fast)
 
-- **Korpuseinheit:** ein Dokument pro `DesignPattern` — direkte Pattern-Indizierung, keine Zwischen-Slug-Ebene.
+- **Korpuseinheit:** ein Dokument pro selektierbarem `DesignPattern` — direkte Pattern-Indizierung, keine Zwischen-Slug-Ebene. Background-Records (§10.2) fehlen in beiden Beinen; der Dense-Snapshot umfasst weiterhin alle Records, sodass eine Umstufung kein neues Embedding auslöst.
 - **Dokumenttext:** `name` + `aliases` + `intent` + `problem` + `context` + `use_cases` (mit Separatortokens verbunden). `avoid_when` ist **ausgeschlossen** vom Positivtext und dient nur als Veto-Signal.
 - **Metadaten:** `name`, `category`, `subgroup`, `scope`, `paradigm`, `provenance`, Support-Map pro Sprache.
 - **Zwei Beine über demselben Knotensatz:** ein Dense-Leg (Embedder über die Dokumenttexte) und ein BM25-Leg (tokenisiert `name`+`aliases`+`problem`). Der Warm-up läuft einmal in der FastMCP-Lifespan vor dem ersten Request; ein fehlgeschlagener Warm-up verhindert den Serverstart.
@@ -328,7 +328,7 @@ Die Tabelle ist ein **Prior, nie ein Filter**: Eine `event-driven`-Beschreibung,
 - **Relationships → Interactions:** Sync-/Async-/Event-Stream-Kanten werden `DesignResult.interactions[]` zwischen den Applications, die ihre Endpunkte implementieren; die Selektion seedet sie nur, GENERATE verfeinert die Typen (`notifies`, `delegates-to`, `invalidates`, …).
 - **Contracts → Boundary-Teile:** Jede `api_contracts[]`/`event_contracts[]`-Obligation auf einer benannten Komponente erzwingt mindestens einen Teil mit `category_hypothesis` ∈ {`interaction-boundary`, `workflow-messaging`} und `scope` `boundary` oder `message-flow`. Vertragsgetriebene Teile sind von der Merge-Reparatur (Stage B Regel 2) ausgenommen; überschreitet die resultierende Teilzahl `max_parts`, wird `ERR_TOO_MANY_BOUNDARY_PARTS` mit den Obligations emittiert — niemals stilles Kollabieren.
 - **Quality Attributes → Gewichte:** nur als 0.3-Prior aus §7.1 — Architektur-Level-Scores dürfen Design-Level-Evidenz aus der Beschreibung nicht überstimmen.
-- **Exclusion-Disziplin:** Architektur-Level-Namen tauchen nie als selektierte Patterns auf (Stage B Regel 5); die Background-Sektion des Katalogs (strategisches DDD, Client-Dispatcher-Server, Broker) ist nicht selektierbar — diese Records tragen keine Kategorie und sind vom Index ausgeschlossen.
+- **Exclusion-Disziplin:** Architektur-Level-Namen tauchen nie als selektierte Patterns auf (Stage B Regel 5); die Background-Sektion des Katalogs (strategisches DDD, Client-Dispatcher-Server, Broker, Prinzipien, Anti-Patterns, Modellierungstechniken) ist nicht selektierbar. `src/patterns/loader.py::load_catalog` löst ihre Namen zu Records auf (`PatternLoader.background`), und der Retrieval-Index lässt sie aus. Ein Name mit einer Zeile in einem nummerierten Abschnitt bleibt selektierbar. Über `list_design_patterns` und `get_design_pattern` sind die Background-Records weiterhin lesbar.
 
 ---
 

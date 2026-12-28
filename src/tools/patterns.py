@@ -129,7 +129,6 @@ class ListDesignPatternsTool:
             str | None,
             Field(description="Optional language filter: keeps patterns with an implementation entry."),
         ] = None,
-        _ctx: Any = None,
     ) -> list[dict[str, str]]:
         """List the catalog's patterns, optionally filtered by category and/or language."""
         try:
@@ -185,7 +184,6 @@ class GetDesignPatternTool:
     async def get_pattern(
         self,
         name: Annotated[str, Field(description="Pattern name or alias, e.g. 'singleton', 'borg'")],
-        _ctx: Any = None,
     ) -> dict[str, Any]:
         """Retrieve the full record of one pattern; ``ERR_013`` for unknown names."""
         try:

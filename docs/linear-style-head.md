@@ -228,9 +228,9 @@ Provenance of the measured image: the arms run the `design-pattern-mcp` image bu
 into `src/server.py::style_client_for` (identical body, now pinned per provider by
 `tests/unit/test_decisions_wiring.py`), so the verdict applies to the current branch unchanged.
 
-**Generator: the shipped default, after an abandoned substitution.** The run that produced
-this verdict used `opencode-go` / `muse-spark-1.3-contributor` on the Go gateway — the
-shipped default, now with an enabled account, verified live (`finish_reason stop`, content
+**Generator: the shipped default at the time, after an abandoned substitution.** The run that
+produced this verdict used `opencode-go` / `muse-spark-1.3-contributor` on the Go gateway — the
+shipped default at the time (retired since), with an enabled account, verified live (`finish_reason stop`, content
 `OK`, billed usage) before the relaunch. That makes these latencies comparable with
 `docs/JEV_BENCHMARK_REPORT.md` §3.1's numbers, and the earlier "generator substitution" note in this section applied only to
 the abandoned DeepSeek attempt, never to this run.

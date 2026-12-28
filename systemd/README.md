@@ -1,72 +1,43 @@
 # systemd integration
 
-This directory contains the systemd unit that starts the
-**design-pattern-mcp** Docker Compose stack on boot.
-
-## File layout
+This directory ships the files that run **design-pattern-mcp** as a systemd-managed
+Docker Compose stack that starts on boot.
 
 | File | Purpose |
 |---|---|
-| `docker/docker-compose.yml` (repo root) | **Development**. Has `build:` sections, designed for `make docker-up`. |
-| `systemd/docker-compose.yml` (this dir) | **Production / systemd**. No `build:` (images pre-built), absolute paths, designed for `systemctl enable`. |
-| `systemd/docker-compose.cpu.yml` (this dir) | CPU lane overlay: `EMBEDDER_BATCH_SIZE=4` for the CPU TEI pair; enabled via `COMPOSE_FILE` in `.env` (see "CPU lane"). |
+| `design-pattern-mcp.service` | systemd unit template (installed to `/etc/systemd/system/`; `User=graemer` is replaced with the installing user) |
+| `docker-compose.yml` | **Production / systemd**: server + style head, no `build:`, TEI reached over the shared `pattern-tei-shared` network (installed to `/etc/design-pattern-mcp/`) |
+| `docker-compose.cpu.yml` | CPU lane overlay (`EMBEDDER_BATCH_SIZE=4`), selected by `COMPOSE_FILE` in the installed `.env` |
 
-## Prerequisites
+The dev stack (`docker/docker-compose.yml`) runs its own TEI sidecars on port 8822; the
+systemd stack uses port 8812 (`MCP_HOST_PORT` in its `.env`) and the shared TEI infra. Don't
+edit one expecting the other to pick up the change.
 
-- systemd-based Linux host.
-- Docker Engine with the Compose plugin.
-- `graemer` is in the `docker` group.
-- Images available locally (Step 0).
-- **Shared TEI infra stack** — see [`pattern-tei-infra`](https://github.com/olk/pattern-tei-infra).
+## Install
 
-## Step 0 — Build or pull images
+**Follow [INSTALL.md — Path B](../INSTALL.md#path-b--systemd-stack-persistent-sudo-required).**
+It is the only install procedure: B0 shared TEI infra → B1 image pull + retag → B2 files and
+`.env` under `/etc/design-pattern-mcp/` → B3 unit install → B4 verification. This document
+explains the result and covers day-2 operations.
 
-This host is GPU-less by design: production TEI runs in the external `pattern-tei-infra` stack, so this stack only runs the server and the style head (both CPU-only). `make docker-build-base` still builds the GPU-only TEI pair too, but those images are not started here.
+## File layout on the host
 
-```bash
-# From the repo root (server + TEI pair + style head):
-make docker-build-base
-```
+| Path | Content |
+|---|---|
+| `/etc/design-pattern-mcp/docker-compose.yml` | production compose (copy of `systemd/docker-compose.yml`) |
+| `/etc/design-pattern-mcp/docker-compose.cpu.yml` | CPU overlay (inert unless `.env` selects it) |
+| `/etc/design-pattern-mcp/config/config.json` | MCP configuration (copy of the repo's `config/config.json`) |
+| `/etc/design-pattern-mcp/.env` | `OPENCODE_API_KEY`, `GENERATOR_MODEL`, `MCP_HOST_PORT=8812`, `COMPOSE_PROJECT_NAME=dpml-systemd`, on CPU-only hosts `COMPOSE_FILE=...` — `root:docker 640` |
+| `/etc/systemd/system/design-pattern-mcp.service` | the unit |
+| `/etc/pattern-tei-infra/` | shared TEI compose + `.env` (lane, image names) — written by INSTALL.md B0 |
 
-Or pull published images and retag to `:latest` so the `ExecStartPre` guards pass.
-
-## Step 1 — Install
-
-```bash
-# 0. Install + enable shared TEI infra (once)
-sudo install -m 644 ${HOME}/pattern-tei-infra/pattern-tei-infra.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now pattern-tei-infra.service
-
-# 1. Create deployment directory.
-sudo install -d /etc/design-pattern-mcp/config
-
-# 2. Copy the production compose file.
-sudo install -m 644 systemd/docker-compose.yml /etc/design-pattern-mcp/
-# 3. Copy application config.
-sudo install -m 644 ~/.config/design-pattern-mcp/config.json \
-                /etc/design-pattern-mcp/config/
-
-# 4. Create the .env file.
-sudo install -o root -g docker -m 640 /dev/null /etc/design-pattern-mcp/.env
-sudo $EDITOR /etc/design-pattern-mcp/.env
-# File contents:
-#   GENERATOR_API_KEY=sk-...
-#   COMPOSE_PROJECT_NAME=dpml-systemd
-
-# 5. Install the unit file.
-sudo install -m 644 systemd/design-pattern-mcp.service \
-                /etc/systemd/system/
-
-# 6. Reload systemd, enable, and start.
-sudo systemctl daemon-reload
-sudo systemctl enable --now design-pattern-mcp.service
-```
+The unit exports the variables in `.env` to `docker compose`. Keep comments there on lines of
+their own: systemd makes a comment after a value part of the value.
 
 ## Verify
 
 ```bash
-systemctl status design-pattern-mcp
+systemctl status design-pattern-mcp        # active (exited) once the unit ran
 journalctl -u design-pattern-mcp -n 50
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "http://localhost:8812/mcp" \
   -H 'Content-Type: application/json' \
@@ -83,42 +54,33 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "http://localhost:8812/mcp" \
 
 ## Style head
 
-`docker-compose.yml` runs MCP + style head (Ch2 on, floor 0.6) with TEI external; no overlay is needed. To run a published head build instead of the local one, set `STYLE_HEAD_IMAGE=olkowa/design-pattern-style-head:<tag>` in `/etc/design-pattern-mcp/.env`, then `sudo systemctl reload design-pattern-mcp`. To stand the seam down, set `DECISIONS_STYLE_ENABLED=false` in the same file.
+`docker-compose.yml` runs MCP + style head (Ch2 on, floor 0.6) with TEI external; no overlay is needed. To run another head build, set `STYLE_HEAD_IMAGE=olkowa/design-pattern-style-head:<tag>` in `/etc/design-pattern-mcp/.env`, then `sudo systemctl reload design-pattern-mcp`. To stand the seam down, set `DECISIONS_STYLE_ENABLED=false` in the same file.
 
 ## CPU lane
 
-When the `pattern-tei-infra` host has no NVIDIA GPU, run the CPU TEI pair there and this overlay here. Infra side (once):
+`LANE=cpu` in INSTALL.md (step 0) sets up both sides:
 
-```bash
-make docker-build-tei-cpu   # if the -cpu images are not local yet
-docker tag design-pattern-tei-embed-cpu:latest pattern-tei-embed:latest
-docker tag design-pattern-tei-rerank-cpu:latest pattern-tei-rerank:latest
-sudo systemctl restart pattern-tei-infra
-```
+- **Infra side** (B0): `/etc/pattern-tei-infra/.env` holds
+  `COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml` and `TEI_IMAGE_CPU` /
+  `TEI_RERANK_IMAGE_CPU` (the published `-cpu` images).
+- **This stack** (B2): the same `COMPOSE_FILE` line in `/etc/design-pattern-mcp/.env` selects
+  `docker-compose.cpu.yml`.
 
-This side:
-
-```bash
-sudo install -m 644 systemd/docker-compose.cpu.yml /etc/design-pattern-mcp/
-# append to /etc/design-pattern-mcp/.env (edit the line if one exists):
-#   COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml
-sudo systemctl reload design-pattern-mcp
-```
-
-The overlay only lowers `EMBEDDER_BATCH_SIZE` to 4 (candle-on-CPU cap; the base default 8 assumes the GPU pair) — the server and style head are CPU-only in both lanes, and the dense cache is shared, so switching never re-embeds. An explicit `EMBED_CLIENT_BATCH_SIZE` in `.env` overrides the overlay default in both lanes. Switch back by deleting the `COMPOSE_FILE` line, retagging the `-gpu` images onto `pattern-tei-*:latest`, and reloading both units.
+The overlay only lowers `EMBEDDER_BATCH_SIZE` to 4 (candle-on-CPU cap; the base default 8 assumes the GPU pair) — the server and style head are CPU-only in both lanes, and the dense cache is shared, so switching never re-embeds. An explicit `EMBED_CLIENT_BATCH_SIZE` in `.env` overrides the overlay default in both lanes. To switch lanes later, edit these variables on both sides and run `sudo systemctl reload pattern-tei-infra design-pattern-mcp`.
 
 ## Updating
 
 ```bash
-make docker-build-base
+# Published release: re-run INSTALL.md B1 (pull + retag), then
+sudo systemctl reload design-pattern-mcp
+# Local build from source:
+make docker-build docker-build-style-head
+sudo systemctl reload design-pattern-mcp
+# Changed compose / config templates: re-run INSTALL.md B2, then
 sudo systemctl reload design-pattern-mcp
 ```
 
 ## Uninstall
 
-```bash
-sudo systemctl disable --now design-pattern-mcp.service
-sudo rm /etc/systemd/system/design-pattern-mcp.service
-sudo systemctl daemon-reload
-sudo rm -rf /etc/design-pattern-mcp
-```
+Follow [INSTALL.md — Uninstall](../INSTALL.md#uninstall). It also removes the shared TEI infra,
+but only when no other pattern server uses it.

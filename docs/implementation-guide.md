@@ -67,7 +67,7 @@ Selection runs over `DesignPattern` records (`docs/pattern-schema.json`) materia
 
 ### 2.2 Retrieval index (built once at startup, idempotent warm-up)
 
-- **Corpus unit:** one document per `DesignPattern` record (direct pattern-level indexing — the catalog itself is the decision vocabulary; no intermediate slug layer).
+- **Corpus unit:** one document per selectable `DesignPattern` record (direct pattern-level indexing — the catalog itself is the decision vocabulary; no intermediate slug layer). Background records (§10.2) stay out of both legs. The dense snapshot below still covers every record, so marking a record as background never forces a re-embed.
 - **Document text:** `name` + `aliases` + `intent` + `problem` + `context` + `use_cases` (joined with separator tokens). `avoid_when` is excluded from the positive text and used only as a veto signal.
 - **Document metadata:** `name`, `category`, `subgroup` (the catalog subsection title the row lives under), `scope`, `paradigm`, `provenance`, per-language `support` map (from the joined record, §2.3).
 - **Two legs over the same node set:** a dense leg (embedder over document texts) and a BM25 leg (tokenized `name`+`aliases`+`problem`). Legs are built once at server startup; a failed warm-up refuses server start (fail-fast on embedder misconfiguration, retry-bounded by `embedder.document_embed_attempts`), mirroring the architecture server's `warmup_indexes` behavior. Warmup is bound to the lifecycle: it runs once in the FastMCP lifespan startup, before the first request is accepted; a failed warmup raises at startup.
@@ -352,7 +352,7 @@ The table is a *prior*, never a filter: an `event-driven` description whose part
 - **Relationships → interactions:** sync/async/event-stream edges become `DesignResult.interactions[]` between the applications that implement their endpoints; the selection stage only seeds them, GENERATE refines types (`notifies`, `delegates-to`, `invalidates`, …).
 - **Contracts → boundary parts:** every `api_contracts[]`/`event_contracts[]` obligation on a named component forces at least one part with `category_hypothesis` in {`interaction-boundary`, `workflow-messaging`} and `scope` `boundary` or `message-flow`. Contract-driven parts are exempt from the §5 rule 2 merge repair; if the resulting part count exceeds `max_parts`, emit `ERR_TOO_MANY_BOUNDARY_PARTS` listing the obligations — never silently collapse them.
 - **Quality attributes → weights:** used only as the 0.3-magnitude prior of §7.1 — architecture-level scores must not override design-level evidence in the description.
-- **Exclusion discipline:** architecture-level names never surface as selected patterns (Stage B rule 5); the catalog's background section (strategic DDD, Client-Dispatcher-Server, Broker) is not selectable — those records carry no category and are excluded from the index.
+- **Exclusion discipline:** architecture-level names never surface as selected patterns (Stage B rule 5); the catalog's background section (strategic DDD, Client-Dispatcher-Server, Broker, principles, anti-patterns, modelling techniques) is not selectable. `src/patterns/loader.py::load_catalog` resolves its names to records (`PatternLoader.background`), and the retrieval index leaves them out. A name with a row in a numbered section stays selectable. Background records remain readable through `list_design_patterns` and `get_design_pattern`.
 
 ---
 

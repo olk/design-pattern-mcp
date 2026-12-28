@@ -71,6 +71,27 @@ was inspected via `mutmut show`: renumbered pre-existing survivors of the
 log/argument cluster the 2026-10-27 section already documents, so the baseline
 moved deliberately.
 
+## 2026-12-27 regen (background records)
+
+`src/patterns/loader.py` gained `parse_background_names` and `_background_records`, and
+the retrieval index now leaves the records they mark out of both legs (guide §10.2).
+One clean sweep on an otherwise idle box:
+
+| Measurement | Value |
+|---|---|
+| Surface | 14 modules, 6511 mutants, 6485 classified |
+| Killed / survived | 4060 killed, 2425 survived (module ratios 0.54–1.00) |
+| `_background_records` | 12/12 killed (1.00) |
+| `parse_background_names` | 25/28 killed (0.89); the three survivors are equivalents, recorded in `verify/mutmut-equivalents.md` |
+| `load_catalog` | 92/142 killed (0.65, up from 0.62); two more survivors, both renames of the new `background_records` log field |
+| `_build_dense` | 49/71 killed (0.69); survivor count unchanged at 22 |
+| Alias and order parsing | eleven former survivors in `_build_alias_index`, `_names_other_record` and `parse_catalog_order` and four in `_build_record` are now killed, by the new `test_catalog.py` cases |
+| Gate | `--gate` clean against the regenerated baseline |
+
+Against the old baseline the sweep reported NEW-SURVIVOR on `load_catalog`,
+`_build_dense` and `build`, the three edited functions. Apart from the two log-field
+renames, those are renumbered pre-existing survivors.
+
 ## Why a narrow scope
 
 The mutation surface is the decision logic — the code where a silent bug is a
@@ -99,9 +120,9 @@ checklist rows hold; it leaves scope only through a row edit here.
 | Module | Mutated surface | Ownership (kill authority) | Why in scope | Expected survivors |
 |---|---|---|---|---|
 | `src/pipeline.py` | 62 functions / 2507 mutants (2026-11-26 regen) — the whole orchestration + analyze/generate/evaluate seam (`run_design`, `design_loop`, `analyze`, `generate`, `evaluate`, `score_candidates`, `select_for_part`, `apply_vetoes`, `_fallback_selection`, `_reasoning`, `validate`, the prompt builders) plus the weights-tail helper (`_process_weight_proposals`) | L1 `test_analyze.py`, `test_generate.py`, `test_evaluate.py`, `test_scoring.py`, `test_selection.py`, `test_fallbacks.py`, `test_composition.py`, `test_input_validation.py`, `test_style_precedence.py`, `test_pipeline_validate.py` + L2 `tests/verification/test_bug_garden.py` | the decision core of the whole server: intake, decomposition, per-part scoring, vetoes, fallback, DL attempt loop | **yes — 1020/2507 survive (kill ratio 0.59); the largest surface, and prompt-string plus log-format mutants dominate. Triage pending** |
-| `src/patterns/loader.py` | 22 functions / 1262 mutants — `load_catalog`, `assert_enums_in_sync`, `parse_catalog_order`, `parse_out_of_scope_terms`, `parse_locally_implementable_names`, `_check_variants`, `_build_record`, `_build_alias_index`, `_load_one_record` | L1 `test_catalog.py` | catalog discovery, schema-enum sync and alias closure decide which patterns a query can ever see; a dropped membership check silently ships a broken catalog | yes — 508/1261 (kill ratio 0.60); JSON/DDL construction mutants. Triage pending |
+| `src/patterns/loader.py` | 24 functions / 1316 mutants (2026-12-27 regen) — `load_catalog`, `assert_enums_in_sync`, `parse_catalog_order`, `parse_background_names`, `_background_records`, `parse_out_of_scope_terms`, `parse_locally_implementable_names`, `_check_variants`, `_build_record`, `_build_alias_index`, `_load_one_record` | L1 `test_catalog.py` | catalog discovery, schema-enum sync and alias closure decide which patterns a query can ever see; a dropped membership check silently ships a broken catalog | yes — 488/1316 (kill ratio 0.63); JSON/DDL construction mutants. Triage pending |
 | `src/patterns/dense_cache.py` | 21 functions / 882 mutants (2026-10-27 regen — the 2026-10-25 write-back edit is now ratcheted) — `resolve_dense_vectors`, `load_manifest`, `load_vectors`, `store_cache`, `build_manifest`, `corpus_digest`, `_metadata_fingerprint_match`, `_corpus_fingerprint_match`, `probe_cosine`, `_probe_embed`, `_write_back` | L1 `test_dense_cache.py` + `test_config.py` + `test_retrieval.py::test_warm_start_embeds_only_the_probe_text` + L4 `dense_cache.fizz` (EMB-1..4, FG-37..40) | the two-layer cache fingerprint + semantic probe decide "reuse the cache or re-embed"; a stale-hit is a silent-wrong-answer class. Since 2026-10-25 the module also owns restart durability: a dropped write-back guard makes every restart re-embed (~19 min), and a write-back that raises or discards the freshly embedded vectors turns a read-only cache directory into a startup failure — `_write_back` is best-effort by contract (EMB-4). The decision log lines (`Dense cache hit/miss/written/disabled`, each carrying `path`) are pinned by `test_hit_and_write_lines_name_the_cache_directory` / `test_miss_and_disabled_lines_name_the_cache_directory` (message **and** extras). Those insertions shift mutmut's per-function indices, so `scripts/mutmut_baseline.py --gate` will report pre-existing survivors under new keys until `make regen-mutmut-baseline` runs deliberately — **the ratchet was not re-run for this edit**; the log-mutant kill is unit-pinned, the ratchet status is unverified | yes — 344/882 (ratio 0.61, **pre-change snapshot**); manifest/npy IO string mutants. Regen + triage pending |
-| `src/patterns/retriever.py` | 16 functions / 420 mutants — `retrieve`, `retrieve_many`, `build`, `_fuse`, `_blend`, `_min_max`, `reciprocal_rank_score`, `_rerank`, `_leg_scores_many`, `_blend_and_cap` | L1 `test_retrieval.py` | fusion weights, the per-leg min–max normalization, the RRF arithmetic and the per-leg recall caps decide whether a query sees real patterns or the fallback | yes — 100/420 (ratio 0.76, the strongest large module); async/concurrency mutants need the fakes. Triage pending |
+| `src/patterns/retriever.py` | 16 functions / 425 mutants (2026-12-27 regen) — `retrieve`, `retrieve_many`, `build`, `_fuse`, `_blend`, `_min_max`, `reciprocal_rank_score`, `_rerank`, `_leg_scores_many`, `_blend_and_cap` | L1 `test_retrieval.py` | fusion weights, the per-leg min–max normalization, the RRF arithmetic and the per-leg recall caps decide whether a query sees real patterns or the fallback | yes — 100/425 (ratio 0.76, the strongest large module); async/concurrency mutants need the fakes. Triage pending |
 | `src/variants.py` | 14 functions / 317 mutants — `select_variant`, `bind_entry`, `variants_for_pattern`, `_by_explicit_id`, `_by_paradigm`, `_by_capability_floor`, `_satisfies`, `_floor_sort_key`, `variants_payload` | L1 `test_variants.py` + `test_catalog.py` | the §8.4 four-layer variant precedence: a wrong layer wins and a design silently binds a non-default realization | yes — 100/317 (ratio 0.68); payload-shaping mutants. Triage pending |
 | `src/design_normalization.py` | 12 functions / 353 mutants — `build_brief`, `repair_parts`, `_normalize_priorities`, `_merge_oversized`, `synthesize_construction_part`, `truncate`, `first_sentence`, `kebab`, the four `as_*` coercers | L1 `test_fallbacks.py`, `test_input_validation.py` (indirect) | §4.11/§5 denormalization precedence, the priority invariant ("exactly one part at 1.0") and the bounded merge repair | yes — 151/353 (kill ratio 0.57); the coercers and the merge search are search-heavy. Triage pending |
 | `src/tools/jobs.py` | 16 functions / 182 mutants — the whole `JobsStore` lifecycle (`create_job`, `set_running`, `set_completed`, `set_failed`, `set_cancelled`, `is_cancelled`, `get_job`, `close`) + `_guarded_update`, `_init` | L1 `test_jobs.py` (transition matrix) + L2 `tests/verification/test_bug_garden.py` (J-1/J-2) | W0-1 guarded transitions: the `AND status = ?` clause is the whole check-and-set; the single most safety-critical automaton in the server | yes — 66/182 (kill ratio 0.64); mostly SQL-string f-string mutants (the SQL-case + debug-log cluster is a recorded equivalent), killable only through behaviour. Triage pending |
@@ -271,13 +292,13 @@ missing kill, or (b) a true equivalent — record it in
 `make regen-mutmut-baseline`. The baseline only ever moves deliberately.
 
 Current per-module ratios are read from the committed
-`verify/mutmut-baseline.json` after each regen. That baseline (regenerated 2026-11-26
-from a working tree on top of commit `8887f10`, per `run.git_commit` in the JSON) records
-6451 mutants / 6425 classified / 3990 killed / 2435 survived — overall kill ratio 0.621.
+`verify/mutmut-baseline.json` after each regen. That baseline (regenerated 2026-12-27
+from a working tree on top of commit `cc048aa`, per `run.git_commit` in the JSON) records
+6511 mutants / 6485 classified / 4060 killed / 2425 survived — overall kill ratio 0.626.
 The weakest ratios in scope are `src/validation.py` (0.54),
 `src/design_normalization.py` (0.57), `src/pipeline.py` (0.59 — down from 0.62
-because the removed helpers were its highest-ratio functions),
-`src/patterns/loader.py` (0.61) and `src/patterns/dense_cache.py` (0.61); the
+because the helpers removed in 2026-11 were its highest-ratio functions),
+`src/patterns/dense_cache.py` (0.61) and `src/patterns/loader.py` (0.63); the
 strongest large module remains `src/patterns/retriever.py` (0.76). Cluster-by-cluster
 dispositions live in
 `verify/mutmut-equivalents.md`.

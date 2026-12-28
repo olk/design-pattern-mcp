@@ -1,16 +1,29 @@
 # TEI reranker sidecar for design-pattern-mcp, CPU build.
 #
 # Serves Alibaba-NLP/gte-reranker-modernbert-base via Hugging Face Text
-# Embeddings Inference (TEI) on the CPU through the candle backend. Weights
-# (safetensors — the SAME repo as the GPU build
+# Embeddings Inference (TEI) on the CPU through the ONNX Runtime backend.
+# Weights (`onnx/model.onnx`, fp32 — the SAME repo as the GPU build
 # `docker/Dockerfile.tei-rerank-gpu`) are baked into the image at build time
 # so the container runs fully offline (HF_HUB_OFFLINE=1).
 #
+# Why ONNX here, while the other three TEI images use candle: candle gets no
+# faster beyond two cores with this model. One request of design-pattern-mcp
+# (39 pattern texts, 138k characters) on 2x Xeon E5-2620 v4, 2026-12-27:
+#
+#   cores     16     4     2
+#   candle   235   231   211 s
+#   ONNX      26    52    89 s
+#
+# The top 10 are the same, the scores differ by less than 0.003. The embedder
+# stays on candle, because its vectors are cached and have to match the GPU
+# build. Reranker scores are never cached.
+#
 # Same construction as docker/Dockerfile.tei-embed-cpu: the stock `cpu-1.9`
-# router is rebuilt from the same TEI tag (v1.9.4 + unmerged PR #884) with
-# the CPU candle feature set and overwrites the stock binary. The cpu base
-# has no arch dispatcher — its entrypoint execs the router directly — so no
-# entrypoint bypass and no compute-cap patch are needed.
+# router is rebuilt from the same TEI tag (v1.9.4 + unmerged PR #884) and
+# overwrites the stock binary. The feature set is `ort,http`: candle is left
+# out, so a missing or broken ONNX file stops the container at start. The cpu
+# base has no arch dispatcher — its entrypoint execs the router directly — so
+# no entrypoint bypass and no compute-cap patch are needed.
 #
 # No config patch is needed: max_position_embeddings=8192 < default
 # max_batch_tokens=16384, so TEI accepts the model config without warning.
@@ -18,12 +31,12 @@
 # Runtime tunables: identical to the GPU build (same values — 64 / 16384 /
 # 48 / true / 0 / 0.0.0.0 / 8080 / 0; see
 # docker/Dockerfile.tei-rerank-gpu for what each one means). No
-# USE_FLASH_ATTENTION here: no flash kernel is compiled and the CPU load
-# path never consults it.
+# USE_FLASH_ATTENTION here: it only concerns candle on CUDA.
 #
 # Clap precedence: CLI flag > env var > built-in default.
-# --model-id and --dtype stay pinned in CMD (sequence-classification models
-# take no --pooling). The tunables above are set via environment variables.
+# --model-id and --dtype stay pinned in CMD (ONNX Runtime accepts only
+# float32; sequence-classification models take no --pooling). The tunables
+# above are set via environment variables.
 
 ARG TEI_BASE_IMAGE=ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
 
@@ -42,7 +55,7 @@ RUN git clone --depth 1 --branch ${TEI_SOURCE_VERSION} \
         | git apply --3way
 RUN cd /usr/src/tei \
     && cargo build --release -p text-embeddings-router \
-        --no-default-features --features candle,http
+        --no-default-features --features ort,http
 # Binary lands at /usr/src/tei/target/release/text-embeddings-router
 
 # Stage 1: download weights into a local directory.
@@ -72,7 +85,7 @@ snapshot_download( \
     allow_patterns=[ \
         '*.json', '*.txt', \
         'tokenizer*', 'special_tokens*', \
-        'model.safetensors', \
+        'onnx/model.onnx', \
     ], \
 )"
 

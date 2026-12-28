@@ -170,6 +170,7 @@ def write_catalog_doc(
     rows: Sequence[tuple[str, Sequence[str]]],
     *,
     out_of_scope: str = "layered, hexagonal, microservices versus monolith, CQRS",
+    background: Sequence[str] = (),
 ) -> Path:
     """Write a miniature catalog document with numbered sections for order/anti-scope tests."""
     docs_dir.mkdir(parents=True, exist_ok=True)
@@ -186,6 +187,7 @@ def write_catalog_doc(
         lines.append("")
     lines.append("## Background, principles and excluded material")
     lines.append("")
+    lines.extend(f"| **{name}** | it explains |" for name in background)
     lines.append(f"- **Out of scope by design:** {out_of_scope}.")
     (docs_dir / "design-patterns.md").write_text("\n".join(lines), encoding="utf-8")
     return docs_dir / "design-patterns.md"
@@ -195,6 +197,7 @@ def build_mini_catalog(
     tmp_path: Path,
     records: Sequence[dict[str, object]],
     rows: Sequence[tuple[str, Sequence[str]]] | None = None,
+    background: Sequence[str] = (),
 ):
     """Build a small catalog in ``tmp_path`` from record specs, validated by the real schemas.
 
@@ -212,7 +215,7 @@ def build_mini_catalog(
         shutil.copy(DOCS_DIR / schema, docs_dir / schema)
     if rows is None:
         rows = [("Behaviour", [str(spec["name"]).replace("-", " ").title() for spec in records])]
-    write_catalog_doc(docs_dir, rows)
+    write_catalog_doc(docs_dir, rows, background=background)
     pattern_dir = tmp_path / "pattern"
     for spec in records:
         kwargs = {key: value for key, value in spec.items() if key != "name"}

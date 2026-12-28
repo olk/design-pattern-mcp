@@ -14,7 +14,7 @@
 	verify-ledger verify-cross-consistency verify-patterns verify-all \
 	health client-analyze client-design client-async \
 	benchmark-selfcheck benchmark-offline benchmark-live benchmark-analyze benchmark-e2e benchmark-compare \
-	benchmark-sidecars-up benchmark-draft benchmark-style-ab \
+	benchmark-sidecars-up benchmark-sidecars-up-cpu benchmark-draft benchmark-style-ab \
 	docker-build docker-build-all docker-build-base docker-build-cached docker-build-nocache \
 docker-build-bootstrap docker-build-tei docker-build-tei-embed-gpu docker-build-tei-embed-cpu \
 	docker-build-tei-rerank-gpu docker-build-tei-rerank-cpu docker-build-tei-cpu dense-cache \
@@ -22,7 +22,7 @@ docker-build-bootstrap docker-build-tei docker-build-tei-embed-gpu docker-build-
 	decisions-smoke \
 	style-head-calibrate \
 	docker-publish docker-publish-style-head docker-publish-all \
-docker-up-gpu docker-up-cpu docker-down docker-logs docker-logs-follow docker-rm clean \
+docker-up docker-up-gpu docker-up-cpu docker-down docker-logs docker-logs-follow docker-rm clean \
 	embed-cache embed-cache-cpu
 
 COMPOSE := docker compose -f docker/docker-compose.yml
@@ -34,9 +34,9 @@ DOCKER_HUB_REPO := olkowa/design-pattern-mcp
 GHCR_REPO       := ghcr.io/olk/design-pattern-mcp
 
 # Local TEI image names: the lane is part of the NAME, never the tag. The -gpu
-# pair (CUDA) and the -cpu pair (candle) both carry :$(DOCKER_TAG) and :latest;
-# the compose files and scripts/benchmark-docker.sh default to :latest. Only
-# the GPU pair is published, under the same $(DOCKER_TAG) as the server.
+# pair (CUDA) and the -cpu pair both carry :$(DOCKER_TAG) and :latest;
+# the compose files and scripts/benchmark-docker.sh default to :latest. Both
+# pairs are published as olkowa/pattern-tei-*, under the same $(DOCKER_TAG).
 TEI_EMBED_IMAGE      := design-pattern-tei-embed-gpu
 TEI_RERANK_IMAGE     := design-pattern-tei-rerank-gpu
 TEI_EMBED_IMAGE_CPU  := design-pattern-tei-embed-cpu
@@ -459,7 +459,7 @@ docker-publish-style-head: docker-build-style-head ## Push the style head image 
 	$(call publish-image,$(STYLE_HEAD_IMAGE),$(STYLE_HEAD_HUB_REPO),$(STYLE_HEAD_GHCR_REPO))
 	docker logout ghcr.io
 
-docker-publish-all: docker-publish docker-publish-style-head ## Build and push every image: server, TEI pair, style head
+docker-publish-all: docker-publish docker-publish-style-head ## Build and push the server and the style head (TEI tags ship from pattern-tei-infra)
 
 # File target, not phony: the cache is expensive (one TEI round-trip per
 # embedder batch, ~5 min for the 486-record catalog through the GPU sidecar,
@@ -493,8 +493,10 @@ embed-cache-cpu: ## Force-regenerate data/dense-cache/ via the CPU sidecar (no G
 	@rm -f $(DENSE_CACHE_MANIFEST) $(DENSE_CACHE_DIR)/vectors.npy
 	@$(MAKE) --no-print-directory dense-cache DENSE_CACHE_OVERLAY="-f docker/docker-compose.cpu.yml"
 
-docker-up-gpu: ## Start the dev stack on the GPU pair (requires make docker-build-all once)
+docker-up-gpu: ## Start the dev stack on the GPU pair (images: docker/.env, or make docker-build-all)
 	EMBED_MODEL_REPO=$(EMBED_MODEL_REPO) $(COMPOSE) up -d --build
+
+docker-up: docker-up-gpu ## Start the dev stack (GPU lane; alias of docker-up-gpu)
 
 docker-up-cpu: ## Start the dev stack on the CPU pair (-cpu images, no GPU needed)
 	EMBED_MODEL_REPO=$(EMBED_MODEL_REPO) $(COMPOSE) -f docker/docker-compose.cpu.yml up -d --build
@@ -552,6 +554,9 @@ benchmark-offline: ## Benchmark: deterministic offline run (in Docker; FLIP=<sce
 
 benchmark-sidecars-up: ## Benchmark: publish the TEI sidecars on loopback (manual host-native escape hatch)
 	$(BENCH_COMPOSE) up -d design-pattern-tei-embed design-pattern-tei-rerank
+
+benchmark-sidecars-up-cpu: ## Benchmark: publish the CPU TEI sidecars on loopback (no GPU needed)
+	$(BENCH_COMPOSE) -f docker/docker-compose.cpu.yml up -d design-pattern-tei-embed design-pattern-tei-rerank
 
 benchmark-live: ## Benchmark: in-process live run (in Docker; starts/tears down the TEI sidecars)
 	@$(BENCH_ENV) $(BENCH_DOCKER) live

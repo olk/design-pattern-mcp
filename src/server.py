@@ -595,7 +595,7 @@ async def health_check(config_path: str | None = None) -> dict[str, Any]:
             "ordered_records": len(catalog.order),
             "language_files": sum(len(record.language_implementations) for record in catalog.records.values()),
             "variant_languages": len(variants.payload()),
-            "index_documents": len(catalog.records),
+            "index_documents": len(catalog.records) - len(catalog.background),
             "index_probe_hits": len(hits),
         }
     )

@@ -67,7 +67,7 @@ def _record(
     )
 
 
-def _catalog(records: list[JoinedPattern]) -> PatternLoader:
+def _catalog(records: list[JoinedPattern], background: frozenset[str] = frozenset()) -> PatternLoader:
     """PatternLoader over ``records`` with identity order and the records' own alias index."""
     return PatternLoader(
         records={record.name: record for record in records},
@@ -76,6 +76,7 @@ def _catalog(records: list[JoinedPattern]) -> PatternLoader:
         alias_map={alias.lower(): record.name for record in records for alias in record.aliases},
         ambiguous_aliases=(),
         enums=SchemaEnums(categories=(), scopes=(), languages=(), support_levels=(), paradigms=(), provenances=()),
+        background=background,
     )
 
 
@@ -150,10 +151,11 @@ async def _build_multi(
     dense_cache: DenseCacheConfig | None = None,
     identity: EmbedderIdentity | None = None,
     embedder: OfflineHashEmbedder | None = None,
+    background: frozenset[str] = frozenset(),
 ) -> RetrievalIndex:
     """Index over the hand-made catalog with the deterministic offline implementations."""
     return await RetrievalIndex.build(
-        _catalog(records if records is not None else _records()),
+        _catalog(records if records is not None else _records(), background),
         embedder if embedder is not None else OfflineHashEmbedder(),
         LexicalReranker(),
         _retrieval_config(),
@@ -208,6 +210,51 @@ async def test_result_length_capped_by_rerank_top_n_and_limit() -> None:
     assert len(limited_hits) == 2
     scores = [hit.retrieval_score for hit in limited_hits]
     assert scores == sorted(scores, reverse=True)
+
+
+# --------------------------------------------------------------------------------------
+# Background records: readable, never retrieved (§10.2)
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("rerank_text", ["full", "capsule"])
+async def test_background_records_rank_as_if_they_were_absent(rerank_text: Any) -> None:
+    """Its own vocabulary cannot bring a background record back, and nobody else's rank moves."""
+    records = _records()
+
+    async def _index(kept: list[JoinedPattern], background: frozenset[str]) -> RetrievalIndex:
+        return await RetrievalIndex.build(
+            _catalog(kept, background),
+            OfflineHashEmbedder(),
+            LexicalReranker(),
+            _retrieval_config(),
+            10,
+            rerank_text=rerank_text,
+        )
+
+    index = await _index(records, frozenset({"strategy"}))
+    absent = await _index([record for record in records if record.name != "strategy"], frozenset())
+    for statement in ("Select one of several interchangeable algorithms at runtime", _SINGLETON_QUERY):
+        hits = await index.retrieve(statement=statement)
+        assert len(hits) == len(records) - 1
+        assert "strategy" not in {hit.name for hit in hits}
+        assert hits == await absent.retrieve(statement=statement)
+
+
+async def test_background_records_do_not_invalidate_the_dense_snapshot(tmp_path: Path) -> None:
+    """The snapshot covers the whole catalog: marking a record re-embeds nothing but the probe."""
+    config = DenseCacheConfig(path=str(tmp_path), mode="auto", write=True)
+    identity = EmbedderIdentity(model="offline-hash")
+    await _build_multi(dense_cache=config, identity=identity)
+
+    warm = _CountingEmbedder()
+    background = frozenset({"singleton"})
+    index = await _build_multi(dense_cache=config, identity=identity, embedder=warm, background=background)
+    assert warm.embedded_texts == [PROBE_TEXT]
+
+    uncached = await _build_multi(background=background)
+    statement = "Remote calls may hang and exhaust threads"
+    assert await index.retrieve(statement=statement) == await uncached.retrieve(statement=statement)
 
 
 # --------------------------------------------------------------------------------------

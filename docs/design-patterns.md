@@ -768,7 +768,7 @@ Use these as filters over the canonical homes above, never as a second recommend
 
 ## Background, principles and excluded material
 
-These names supply context or describe systems at a larger scale. They are intentionally not primary MCP implementation recommendations.
+These names supply context or describe systems at a larger scale. They are intentionally not MCP implementation recommendations: a record that this section names can be looked up, but selection never returns it.
 
 ### Strategic DDD context relationships
 
@@ -782,6 +782,7 @@ These names supply context or describe systems at a larger scale. They are inten
 | **Shared Kernel** | a small model is deliberately shared, and changed only jointly |
 | **Customer/Supplier** | the downstream team plans its needs into the upstream team's cycle |
 | **Conformist** | you can't influence the upstream model, so you adopt it wholesale |
+| **Separate Ways** | integration costs more than it returns, so each context solves the problem itself |
 
 The part-level seam patterns **Anti-Corruption Layer**, **Open Host Service**, **Published Language**, and **Separated Domain Model** remain candidates in their canonical homes because each can be implemented by an owned boundary or model component.
 
@@ -796,8 +797,9 @@ These two POSA names are retained as background references because their normal 
 
 ### Principles, anti-patterns and documentation techniques
 
-- **Principles:** SOLID · DRY · KISS · Separation of Concerns · Least Knowledge · Composition over Inheritance · high cohesion / low coupling. They guide when to apply a pattern; they are not reusable solutions themselves.
-- **Anti-patterns:** God Object · Anemic Domain Model · Golden Hammer · Spaghetti Code · Boilerplate · Dead Code · Shoot-the-Footgun.
+- **Principles:** SOLID · DRY · KISS · YAGNI · Rule of Three · Separation of Concerns · Least Knowledge · Composition over Inheritance · Modularity & Cohesion (high cohesion / low coupling) · Abstraction & Encapsulation · Readability / Idiomatic Code · Performance Awareness. They guide when to apply a pattern; they are not reusable solutions themselves.
+- **Anti-patterns:** God Object · Blob Object · Anemic Domain Model · Feature Envy · Poltergeist Class · Shotgun Surgery · Copy-Paste Programming · Spaghetti Code · Big Ball of Mud · Lava Flow · Boat Anchor · Boilerplate · Dead Code · Golden Hammer · Vendor Lock-In · Microservices Sprawl · Premature Optimization · Programming by Exception · Shoot-the-Footgun.
+- **Modelling techniques:** Event Storming. It helps a team find a design; it is not one.
 - **Documentation techniques:** diagrams and decision records describe a design; they are not the design.
 - **Out of scope by design:** layered, hexagonal, clean, onion, microkernel, microservices versus monolith, API Gateway, service discovery, CQRS, Event Sourcing, Saga, Transactional Outbox, Strangler Fig, sharding, replication, change-data-capture, data engineering, autoscaling, and fleet-level resiliency. Where a name has a locally implementable part, that part is catalogued here instead—for example ACL, Presentation Model, Write-Ahead Log, Poison Pill, Backpressure, and Version Number.
 
