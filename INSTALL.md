@@ -316,8 +316,8 @@ TAG="$VERSION"
 rm -rf /tmp/pattern-tei-infra
 git clone --depth 1 https://github.com/olk/pattern-tei-infra /tmp/pattern-tei-infra
 git -C /tmp/pattern-tei-infra rev-parse --short HEAD
-test -f /tmp/pattern-tei-infra/docker-compose.yml \
-  -a -f /tmp/pattern-tei-infra/pattern-tei-infra.service && echo "infra files: OK"
+test -f /tmp/pattern-tei-infra/systemd/docker-compose.yml \
+  -a -f /tmp/pattern-tei-infra/systemd/pattern-tei-infra.service && echo "infra files: OK"
 
 # Pull the image pair for the lane.
 : "${LANE:?export LANE=gpu or LANE=cpu (step 0)}"
@@ -328,7 +328,7 @@ done
 #   curl -fsS 'https://hub.docker.com/v2/repositories/olkowa/design-pattern-mcp/tags?page_size=100' | python3 -c "import json,sys; print('\n'.join(r['name'] for r in json.load(sys.stdin)['results']))"
 
 sudo install -d /etc/pattern-tei-infra
-sudo install -m 644 /tmp/pattern-tei-infra/docker-compose.yml /tmp/pattern-tei-infra/docker-compose.cpu.yml /etc/pattern-tei-infra/
+sudo install -m 644 /tmp/pattern-tei-infra/systemd/docker-compose.yml /tmp/pattern-tei-infra/systemd/docker-compose.cpu.yml /etc/pattern-tei-infra/
 # Lane + image names. The infra compose reads TEI_IMAGE / TEI_RERANK_IMAGE, with the CPU
 # overlay TEI_IMAGE_CPU / TEI_RERANK_IMAGE_CPU, from this file. No retagging needed.
 if [ "$LANE" = gpu ]; then
@@ -337,7 +337,7 @@ else
   printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml\nTEI_IMAGE_CPU=olkowa/pattern-tei-embed-cpu:%s\nTEI_RERANK_IMAGE_CPU=olkowa/pattern-tei-rerank-cpu:%s\n' "$TAG" "$TAG"
 fi | sudo tee /etc/pattern-tei-infra/.env > /dev/null
 (cd /etc/pattern-tei-infra && docker compose config --images)   # must print the two images pulled above
-sed "s/^User=graemer$/User=$(id -un)/" /tmp/pattern-tei-infra/pattern-tei-infra.service \
+sed "s/^User=graemer$/User=$(id -un)/" /tmp/pattern-tei-infra/systemd/pattern-tei-infra.service \
   | sudo tee /etc/systemd/system/pattern-tei-infra.service > /dev/null
 grep -q "^User=$(id -un)$" /etc/systemd/system/pattern-tei-infra.service && echo "infra User=: OK"
 sudo chmod 644 /etc/systemd/system/pattern-tei-infra.service
